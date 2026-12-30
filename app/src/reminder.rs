@@ -1,6 +1,7 @@
 //! 三种提醒（护眼 / 喝水 / 久坐起身）的文案、配色与间隔。
 
 use crate::config::Config;
+use crate::i18n::Lang;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -48,46 +49,51 @@ impl Kind {
         }
     }
 
-    // ---- 卡片文案 ----
+    // ---- 卡片文案（按当前界面语言取）----
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self, lang: Lang) -> &'static str {
+        let t = lang.t();
         match self {
-            Kind::Eye => "护眼时间到",
-            Kind::Water => "该喝水了",
-            Kind::Stand => "起来活动一下",
+            Kind::Eye => t.eye_title,
+            Kind::Water => t.water_title,
+            Kind::Stand => t.stand_title,
         }
     }
 
     /// 主页面 / 设置列表里的名字
-    pub fn panel_title(self) -> &'static str {
+    pub fn panel_title(self, lang: Lang) -> &'static str {
+        let t = lang.t();
         match self {
-            Kind::Eye => "护眼 · 20-20-20",
-            Kind::Water => "喝水",
-            Kind::Stand => "久坐起身",
+            Kind::Eye => t.eye_panel,
+            Kind::Water => t.water_panel,
+            Kind::Stand => t.stand_panel,
         }
     }
 
-    pub fn badge(self) -> &'static str {
+    pub fn badge(self, lang: Lang) -> &'static str {
+        let t = lang.t();
         match self {
-            Kind::Eye => "20-20-20",
-            Kind::Water => "喝水提醒",
-            Kind::Stand => "久坐提醒",
+            Kind::Eye => t.eye_badge,
+            Kind::Water => t.water_badge,
+            Kind::Stand => t.stand_badge,
         }
     }
 
-    pub fn subtitle(self) -> &'static str {
+    pub fn subtitle(self, lang: Lang) -> &'static str {
+        let t = lang.t();
         match self {
-            Kind::Eye => "看向 6 米外的远处，让眼睛放松 20 秒",
-            Kind::Water => "起身接杯水，喝几口水",
-            Kind::Stand => "站起来走一走，伸展一下肩颈",
+            Kind::Eye => t.eye_sub,
+            Kind::Water => t.water_sub,
+            Kind::Stand => t.stand_sub,
         }
     }
 
-    pub fn done_label(self) -> &'static str {
+    pub fn done_label(self, lang: Lang) -> &'static str {
+        let t = lang.t();
         match self {
-            Kind::Eye => "完成",
-            Kind::Water => "喝完了",
-            Kind::Stand => "活动完了",
+            Kind::Eye => t.eye_done,
+            Kind::Water => t.water_done,
+            Kind::Stand => t.stand_done,
         }
     }
 

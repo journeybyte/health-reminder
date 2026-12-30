@@ -120,7 +120,11 @@ impl ReminderCard {
 impl Render for ReminderCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
-        let snooze_min = self.state.borrow().config.snooze_min;
+        let (lang, snooze_min) = {
+            let s = self.state.borrow();
+            (s.config.lang(), s.config.snooze_min)
+        };
+        let t = lang.t();
         let accent = rgb(kind.accent());
         let accent_hover = rgb(kind.accent_hover());
 
@@ -211,7 +215,7 @@ impl Render for ReminderCard {
                             .text_size(px(17.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0x0F172A))
-                            .child(kind.title()),
+                            .child(kind.title(lang)),
                     )
                     .child(
                         div()
@@ -221,7 +225,7 @@ impl Render for ReminderCard {
                             .bg(rgb(kind.accent_soft()))
                             .text_size(px(11.0))
                             .text_color(rgb(kind.accent_text()))
-                            .child(kind.badge()),
+                            .child(kind.badge(lang)),
                     ),
             )
             .child(
@@ -229,7 +233,7 @@ impl Render for ReminderCard {
                     .text_size(px(13.0))
                     .text_color(rgb(0x475569))
                     .line_height(px(19.0))
-                    .child(kind.subtitle()),
+                    .child(kind.subtitle(lang)),
             )
             .child(
                 div()
@@ -253,7 +257,7 @@ impl Render for ReminderCard {
                             .on_click(cx.listener(|this, _: &ClickEvent, window, _cx| {
                                 this.close_with_reason(window, "done");
                             }))
-                            .child(kind.done_label()),
+                            .child(kind.done_label(lang)),
                     )
                     // 次按钮：推迟 N 分钟
                     .child(
@@ -271,7 +275,7 @@ impl Render for ReminderCard {
                             .on_click(cx.listener(|this, _: &ClickEvent, window, _cx| {
                                 this.handle_snooze(window);
                             }))
-                            .child(format!("推迟 {snooze_min} 分钟")),
+                            .child(t.snooze_button(snooze_min)),
                     ),
             );
 

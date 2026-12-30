@@ -10,6 +10,7 @@
 mod assets;
 mod card;
 mod config;
+mod i18n;
 mod main_window;
 mod platform;
 mod reminder;
@@ -36,6 +37,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use card::ReminderCard;
 use config::Config;
+use i18n::{Lang, Language};
 use main_window::MainView;
 use reminder::{ALL_KINDS, Kind};
 
@@ -84,6 +86,10 @@ pub struct AppState {
     pub main_window: Option<AnyWindowHandle>,
     /// 键鼠空闲超过阈值时暂停计时
     pub idle_paused: bool,
+    /// 通知托盘线程重建菜单 / 更新提示文案（Windows：托盘在独立线程，通过 channel 通知；
+    /// macOS 托盘本来就在主线程，直接改，不需要这个字段）
+    #[cfg(windows)]
+    pub tray_lang_tx: Option<async_channel::Sender<Lang>>,
 }
 
 impl AppState {
@@ -98,9 +104,19 @@ impl AppState {
             main_hwnd: 0,
             main_window: None,
             idle_paused: false,
+            #[cfg(windows)]
+            tray_lang_tx: None,
         };
         s.reschedule_all();
         s
+    }
+
+    /// 切换界面语言（主页面点选语言时调用）：只改语言相关配置，**不重排计时**。
+    /// 同时清掉 `--lang` 调试覆盖，让用户的选择真正生效。返回解析后的实际语言。
+    pub fn set_language(&mut self, language: Language) -> Lang {
+        self.config.dev_lang = None;
+        self.config.language = language;
+        self.config.lang()
     }
 
     /// 是否有提醒卡片正开着
@@ -194,14 +210,15 @@ fn make_tray_icon() -> Icon {
     }
 }
 
-/// 组装托盘图标 + 菜单 + 事件处理（Windows / macOS 共用）。
-fn build_tray(tx: async_channel::Sender<Msg>) -> tray_icon::TrayIcon {
+/// 按语言组装托盘菜单（菜单项 id 固定，切换语言后重建菜单时事件处理不用动）。
+fn build_tray_menu(lang: Lang) -> Menu {
+    let t = lang.t();
     let menu = Menu::new();
-    let item_main = MenuItem::with_id("main", "打开主页面", true, None);
-    let item_eye = MenuItem::with_id("test_eye", "立即护眼（测试）", true, None);
-    let item_water = MenuItem::with_id("test_water", "立即喝水（测试）", true, None);
-    let item_stand = MenuItem::with_id("test_stand", "立即起身（测试）", true, None);
-    let item_quit = MenuItem::with_id("quit", "退出", true, None);
+    let item_main = MenuItem::with_id("main", t.tray_open_main, true, None);
+    let item_eye = MenuItem::with_id("test_eye", t.tray_test_eye, true, None);
+    let item_water = MenuItem::with_id("test_water", t.tray_test_water, true, None);
+    let item_stand = MenuItem::with_id("test_stand", t.tray_test_stand, true, None);
+    let item_quit = MenuItem::with_id("quit", t.tray_quit, true, None);
     menu.append_items(&[
         &item_main,
         &PredefinedMenuItem::separator(),
@@ -212,10 +229,20 @@ fn build_tray(tx: async_channel::Sender<Msg>) -> tray_icon::TrayIcon {
         &item_quit,
     ])
     .expect("组装托盘菜单失败");
+    menu
+}
 
+/// 切换语言后刷新托盘：重建菜单 + 更新 tooltip。
+fn tray_set_language(tray: &tray_icon::TrayIcon, lang: Lang) {
+    tray.set_menu(Some(Box::new(build_tray_menu(lang))));
+    let _ = tray.set_tooltip(Some(lang.t().app_title));
+}
+
+/// 组装托盘图标 + 菜单 + 事件处理（Windows / macOS 共用）。
+fn build_tray(tx: async_channel::Sender<Msg>, lang: Lang) -> tray_icon::TrayIcon {
     let builder = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_tooltip("健康提醒")
+        .with_menu(Box::new(build_tray_menu(lang)))
+        .with_tooltip(lang.t().app_title)
         .with_icon(make_tray_icon());
     // Windows：左键单击托盘图标直接打开主页面（默认左键会弹菜单，这里关掉；右键仍然弹菜单）。
     // macOS：保持系统惯例 —— 单击菜单栏图标弹菜单（菜单里有「打开主页面」）。
@@ -257,25 +284,63 @@ fn build_tray(tx: async_channel::Sender<Msg>) -> tray_icon::TrayIcon {
     tray
 }
 
+/// 语言切换后让托盘菜单 / tooltip 立即跟着变（主页面点选语言时调用）。
+/// - Windows：托盘线程持有托盘图标，发命令过去让它重建菜单（见 `spawn_tray`）；
+/// - macOS：托盘在主线程的 `MAC_TRAY` 里，直接 set_menu。
+pub fn set_tray_language(state: &AppState, lang: Lang) {
+    #[cfg(windows)]
+    {
+        if let Some(tx) = &state.tray_lang_tx {
+            let _ = tx.send_blocking(lang);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = state; // macOS 不需要经过 state，直接改主线程上的托盘
+        macos_tray_set_language(lang);
+    }
+}
+
 /// Windows：在独立线程创建托盘图标，并维持 Win32 消息循环（tray-icon 在 Windows 上的要求）。
+/// 消息泵改用 `PeekMessage` 非阻塞轮询，顺便消费语言切换命令 `lang_rx`（25ms 一轮，开销可忽略）。
 #[cfg(windows)]
-fn spawn_tray(tx: async_channel::Sender<Msg>) {
+fn spawn_tray(
+    tx: async_channel::Sender<Msg>,
+    lang: Lang,
+    lang_rx: async_channel::Receiver<Lang>,
+) {
     std::thread::Builder::new()
         .name("tray".into())
         .spawn(move || {
-            let tray = build_tray(tx);
+            let tray = build_tray(tx, lang);
             log("tray_ready");
 
-            // 托盘图标的隐藏窗口依赖线程消息泵，这里手动 pump
-            unsafe {
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    DispatchMessageW, GetMessageW, MSG, TranslateMessage,
-                };
-                let mut msg: MSG = std::mem::zeroed();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+            use windows::Win32::UI::WindowsAndMessaging::{
+                DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+            };
+            'pump: loop {
+                // 1) 处理语言切换命令：重建托盘菜单 + tooltip
+                while let Ok(new_lang) = lang_rx.try_recv() {
+                    tray_set_language(&tray, new_lang);
+                    log(format!("tray_language lang={}", new_lang.key()));
                 }
+                // 2) 手动 pump 本线程消息队列（托盘隐藏窗口的消息都靠它分发）
+                let mut quit = false;
+                unsafe {
+                    let mut msg: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        if msg.message == WM_QUIT {
+                            quit = true;
+                            break;
+                        }
+                        let _ = TranslateMessage(&msg);
+                        let _ = DispatchMessageW(&msg);
+                    }
+                }
+                if quit {
+                    break 'pump;
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
             drop(tray);
             log("tray_thread_exit");
@@ -283,13 +348,28 @@ fn spawn_tray(tx: async_channel::Sender<Msg>) {
         .expect("启动托盘线程失败");
 }
 
-/// macOS：托盘必须在主线程创建 —— 直接在 `application().run` 的主线程回调里建（见 main）。
+// macOS：托盘必须在主线程创建 —— 直接在 `application().run` 的主线程回调里建（见 main）。
+// 句柄存在线程局部变量里（`TrayIcon` 内部是 Rc，不是 Send），切换语言时直接 `set_menu`。
 #[cfg(target_os = "macos")]
-fn spawn_tray(tx: async_channel::Sender<Msg>) {
-    let tray = build_tray(tx);
+thread_local! {
+    static MAC_TRAY: RefCell<Option<tray_icon::TrayIcon>> = const { RefCell::new(None) };
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_tray(tx: async_channel::Sender<Msg>, lang: Lang) {
+    let tray = build_tray(tx, lang);
     log("tray_ready");
-    // 托盘要跟着进程活到退出：泄漏这个句柄（进程退出时由系统回收）
-    std::mem::forget(tray);
+    MAC_TRAY.with(|slot| *slot.borrow_mut() = Some(tray));
+}
+
+#[cfg(target_os = "macos")]
+fn macos_tray_set_language(lang: Lang) {
+    MAC_TRAY.with(|slot| {
+        if let Some(tray) = slot.borrow().as_ref() {
+            tray_set_language(tray, lang);
+        }
+    });
+    log(format!("tray_language lang={}", lang.key()));
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +433,7 @@ pub(crate) fn open_reminder(cx: &mut App, kind: Kind, state: Rc<RefCell<AppState
 // ---------------------------------------------------------------------------
 
 const MAIN_W: f32 = 480.0;
-const MAIN_H: f32 = 840.0;
+const MAIN_H: f32 = 878.0;
 
 fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
     if state.borrow().main_open {
@@ -380,10 +460,12 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
         return;
     }
     let bounds = Bounds::centered(None, size(px(MAIN_W), px(MAIN_H)), cx);
+    // 窗口标题栏文案按当前界面语言取
+    let title = state.borrow().config.lang().t().app_title;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("健康提醒".into()),
+            title: Some(title.into()),
             ..Default::default()
         }),
         window_background: WindowBackgroundAppearance::Opaque,
@@ -424,6 +506,7 @@ struct Args {
     countdown: Option<u32>,
     snooze: Option<u64>,
     idle_sec: Option<u64>,
+    lang: Option<Language>,
 }
 
 fn parse_args() -> Args {
@@ -439,10 +522,20 @@ fn parse_args() -> Args {
             "--countdown" => a.countdown = it.next().and_then(|v| v.parse().ok()),
             "--snooze" => a.snooze = it.next().and_then(|v| v.parse().ok()),
             "--idle-sec" => a.idle_sec = it.next().and_then(|v| v.parse().ok()),
+            // 临时指定界面语言（不写回配置）：zh / en / auto
+            "--lang" => {
+                let v = it.next().unwrap_or_default();
+                match v.to_ascii_lowercase().as_str() {
+                    "zh" | "zh-cn" | "zh-hans" => a.lang = Some(Language::Zh),
+                    "en" | "en-us" => a.lang = Some(Language::En),
+                    "auto" => a.lang = Some(Language::Auto),
+                    other => eprintln!("--lang 只支持 zh / en / auto，收到: {other}"),
+                }
+            }
             "--autostart" => a.autostart = true, // 开机自启时系统会带这个参数：只驻留托盘，不弹主页面
             "--help" | "-h" => {
                 println!(
-                    "用法: health-reminder [--hidden] [--log 文件] [--eye-sec 秒] [--water-sec 秒] [--stand-sec 秒] [--countdown 秒] [--snooze 秒] [--idle-sec 秒]"
+                    "用法: health-reminder [--hidden] [--log 文件] [--lang zh|en|auto] [--eye-sec 秒] [--water-sec 秒] [--stand-sec 秒] [--countdown 秒] [--snooze 秒] [--idle-sec 秒]"
                 );
                 std::process::exit(0);
             }
@@ -502,10 +595,15 @@ fn main() {
     if let Some(v) = args.idle_sec {
         config.dev_idle_sec = Some(v.max(1));
     }
+    if let Some(l) = args.lang {
+        config.dev_lang = Some(l);
+    }
 
     log(format!(
-        "process_start config={} eye={}/{}m cd={}s water={}/{}m stand={}/{}m snooze={}s idle_reset={}s autostart={}",
+        "process_start config={} lang={}({}) eye={}/{}m cd={}s water={}/{}m stand={}/{}m snooze={}s idle_reset={}s autostart={}",
         Config::config_path().display(),
+        config.language.key(),
+        config.lang().key(),
         config.eye_enabled,
         config.eye_interval_min,
         config.eye_countdown(),
@@ -519,8 +617,16 @@ fn main() {
     ));
 
     let (tx, rx) = async_channel::unbounded::<Msg>();
+    // 托盘线程（Windows）接收语言切换命令的 channel
+    #[cfg(windows)]
+    let (tray_lang_tx, tray_lang_rx) = async_channel::unbounded::<Lang>();
 
+    let initial_lang = config.lang();
     let state = Rc::new(RefCell::new(AppState::new(config)));
+    #[cfg(windows)]
+    {
+        state.borrow_mut().tray_lang_tx = Some(tray_lang_tx);
+    }
     // 默认启动即打开主页面；--hidden / --autostart 时只驻留托盘
     let open_main_on_start = !args.hidden && !args.autostart;
 
@@ -533,7 +639,10 @@ fn main() {
             log("gpui_app_launching");
 
             // 托盘图标：Windows 会另起线程跑消息泵；macOS 必须在主线程创建，所以在这里调用
-            spawn_tray(tx);
+            #[cfg(windows)]
+            spawn_tray(tx, initial_lang, tray_lang_rx);
+            #[cfg(target_os = "macos")]
+            spawn_tray(tx, initial_lang);
 
             // 任务 1：消费托盘消息（立即测试 / 打开设置 / 退出）
             let rx = rx.clone();

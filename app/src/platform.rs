@@ -216,11 +216,25 @@ mod windows_impl {
             }
         }
     }
+
+    /// 系统界面语言：中文（简 / 繁）→ Zh，其它 → En（界面文案只有中英两套）
+    pub fn system_language() -> crate::i18n::Lang {
+        use crate::i18n::Lang;
+        use windows::Win32::Globalization::GetUserDefaultUILanguage;
+        let langid = unsafe { GetUserDefaultUILanguage() };
+        // LANGID 低 10 位是主语言 ID：0x04 = LANG_CHINESE（zh-CN / zh-TW / zh-HK 都算）
+        if langid & 0x3FF == 0x04 {
+            Lang::Zh
+        } else {
+            Lang::En
+        }
+    }
 }
 
 #[cfg(windows)]
 pub use windows_impl::{
-    autostart_enabled, bring_to_front, idle_secs, set_autostart, strip_popup_frame, window_hwnd,
+    autostart_enabled, bring_to_front, idle_secs, set_autostart, strip_popup_frame,
+    system_language, window_hwnd,
 };
 
 // ---------------------------------------------------------------------------
@@ -315,9 +329,73 @@ mod macos_impl {
         0
     }
     pub fn strip_popup_frame(_hwnd: isize) {}
+
+    /// 系统首选语言：CoreFoundation 的 `CFLocaleCopyPreferredLanguages()` 第一项，zh* → Zh，其它 → En
+    pub fn system_language() -> crate::i18n::Lang {
+        use crate::i18n::Lang;
+        use core::ffi::c_void;
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFLocaleCopyPreferredLanguages() -> *const c_void;
+            fn CFArrayGetCount(array: *const c_void) -> isize;
+            fn CFArrayGetValueAtIndex(array: *const c_void, idx: isize) -> *const c_void;
+            /// CoreFoundation 的 Boolean 是 unsigned char（不是 Rust 的 bool）
+            fn CFStringGetCString(
+                string: *const c_void,
+                buffer: *mut u8,
+                buffer_size: isize,
+                encoding: u32,
+            ) -> u8;
+            fn CFRelease(cf: *const c_void);
+        }
+
+        unsafe {
+            let languages = CFLocaleCopyPreferredLanguages();
+            if languages.is_null() {
+                return Lang::En;
+            }
+            let mut lang = Lang::En;
+            if CFArrayGetCount(languages) > 0 {
+                let first = CFArrayGetValueAtIndex(languages, 0);
+                if !first.is_null() {
+                    let mut buf = [0u8; 32];
+                    // kCFStringEncodingUTF8 = 0x08000100
+                    if CFStringGetCString(first, buf.as_mut_ptr(), buf.len() as isize, 0x0800_0100)
+                        != 0
+                    {
+                        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                        if let Ok(tag) = std::str::from_utf8(&buf[..len]) {
+                            // 形如 "zh-Hans-CN" / "zh-Hant-TW" / "en-US"
+                            if tag.to_ascii_lowercase().starts_with("zh") {
+                                lang = Lang::Zh;
+                            }
+                        }
+                    }
+                }
+            }
+            CFRelease(languages);
+            lang
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use macos_impl::{
-    autostart_enabled, idle_secs, set_autostart, strip_popup_frame, window_hwnd,
+    autostart_enabled, idle_secs, set_autostart, strip_popup_frame, system_language, window_hwnd,
 };
+
+// ---------------------------------------------------------------------------
+// 其它平台（目前不发布）：用 LANG 环境变量粗略判断
+// ---------------------------------------------------------------------------
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn system_language() -> crate::i18n::Lang {
+    use crate::i18n::Lang;
+    if let Ok(l) = std::env::var("LANG") {
+        if l.to_ascii_lowercase().starts_with("zh") {
+            return Lang::Zh;
+        }
+    }
+    Lang::En
+}

@@ -15,9 +15,10 @@ use gpui::{
 };
 
 use crate::config::Config;
+use crate::i18n::{Language, Texts};
 use crate::platform;
 use crate::reminder::Kind;
-use crate::{AppState, log, open_reminder};
+use crate::{AppState, log, open_reminder, set_tray_language};
 
 /// 主页面里 6 个可自定义的数字框
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,6 +165,26 @@ impl MainView {
             Ok(()) => log(format!("settings_saved change={what}")),
             Err(e) => log(format!("config_save_error {e}")),
         }
+        cx.notify();
+    }
+
+    /// 切换界面语言：立即生效（主页面重绘 + 窗口标题 + 托盘菜单/提示文案更新）并写入配置。
+    /// 注意：不能走 `commit()`（它会重排全部计时），切语言不该把倒计时重置掉。
+    fn set_language(&mut self, choice: Language, window: &mut Window, cx: &mut Context<Self>) {
+        // 用户明确选了语言 → 清掉命令行 `--lang` 调试覆盖，让选择真正生效
+        self.config.dev_lang = None;
+        self.config.language = choice;
+        let resolved = self.state.borrow_mut().set_language(choice);
+        if let Err(e) = self.config.save() {
+            log(format!("config_save_error {e}"));
+        }
+        set_tray_language(&self.state.borrow(), resolved);
+        window.set_window_title(resolved.t().app_title);
+        log(format!(
+            "language_set language={} effective={}",
+            choice.key(),
+            resolved.key()
+        ));
         cx.notify();
     }
 
@@ -366,6 +387,47 @@ impl MainView {
         )
     }
 
+    /// 语言分段开关里的一项（`自动 / 中文 / English`）
+    fn lang_option(
+        &self,
+        choice: Language,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.config.language == choice;
+        let base = div()
+            .id(format!("lang-{}", choice.key()))
+            .px(px(10.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_language(choice, window, cx)
+            }))
+            .child(label);
+        if selected {
+            base.bg(rgb(0x2563EB)).text_color(rgb(0xFFFFFF))
+        } else {
+            base.bg(rgb(0xE2E8F0))
+                .text_color(rgb(0x334155))
+                .hover(|s| s.bg(rgb(0xCBD5E1)))
+        }
+    }
+
+    /// `[自动] [中文] [English]` 三段选择
+    fn lang_switch(&self, t: &'static Texts, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(self.lang_option(Language::Auto, t.lang_auto, cx))
+            .child(self.lang_option(Language::Zh, t.lang_zh, cx))
+            .child(self.lang_option(Language::En, t.lang_en, cx))
+    }
+
     fn step_btn(
         &self,
         id: String,
@@ -479,6 +541,8 @@ impl MainView {
 
     /// 某一档提醒的区块：标题 + 开关 + 倒计时 + 进度条 + 间隔自定义 + 重置/立即提醒
     fn kind_section(&self, kind: Kind, window: &Window, cx: &mut Context<Self>) -> Div {
+        let lang = self.config.lang();
+        let t = lang.t();
         let idx = kind.index();
         let enabled = kind.enabled(&self.config);
         let (next_due, idle_paused, popup, popup_since) = {
@@ -491,15 +555,15 @@ impl MainView {
         let rem = next_due.saturating_duration_since(base).as_secs();
 
         let (countdown_text, countdown_color, frac) = if !enabled {
-            ("已关闭".to_string(), rgb(0x94A3B8), 0.0_f32)
+            (t.state_off.to_string(), rgb(0x94A3B8), 0.0_f32)
         } else if idle_paused {
-            ("暂停中".to_string(), rgb(0xD97706), 0.0)
+            (t.state_paused.to_string(), rgb(0xD97706), 0.0)
         } else if popup == Some(kind) {
             // 这一档的提醒卡片正开着：等用户处理，不计时
-            ("提醒中…".to_string(), rgb(kind.accent()), 0.0)
+            (t.state_reminding.to_string(), rgb(kind.accent()), 0.0)
         } else if popup.is_some() {
             // 别的提醒卡片开着：所有倒计时一并暂停
-            ("暂停中".to_string(), rgb(0xD97706), 0.0)
+            (t.state_paused.to_string(), rgb(0xD97706), 0.0)
         } else {
             (
                 fmt_secs(rem),
@@ -514,9 +578,9 @@ impl MainView {
             Kind::Stand => ToggleAction::Stand,
         };
         let (field, unit) = match kind {
-            Kind::Eye => (NumField::EyeInterval, "分钟"),
-            Kind::Water => (NumField::WaterInterval, "分钟"),
-            Kind::Stand => (NumField::StandInterval, "分钟"),
+            Kind::Eye => (NumField::EyeInterval, t.unit_min),
+            Kind::Water => (NumField::WaterInterval, t.unit_min),
+            Kind::Stand => (NumField::StandInterval, t.unit_min),
         };
 
         let header = div()
@@ -551,7 +615,7 @@ impl MainView {
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0x0F172A))
-                            .child(kind.panel_title()),
+                            .child(kind.panel_title(lang)),
                     ),
             )
             .child(self.toggle_el(
@@ -574,7 +638,7 @@ impl MainView {
                 div()
                     .text_size(px(12.0))
                     .text_color(rgb(0x64748B))
-                    .child("下次提醒"),
+                    .child(t.next_reminder),
             )
             .child(
                 div()
@@ -612,7 +676,7 @@ impl MainView {
                         div()
                             .text_size(px(12.0))
                             .text_color(rgb(0x64748B))
-                            .child("间隔"),
+                            .child(t.interval),
                     )
                     .child(self.stepper_el(
                         match kind {
@@ -634,14 +698,14 @@ impl MainView {
                     .gap(px(6.0))
                     .child(self.btn(
                         format!("reset-{}", kind.key()),
-                        "重置计时",
+                        t.reset_timer,
                         BtnStyle::Soft,
                         cx,
                         move |this, _w, cx| this.reset_timer(kind, cx),
                     ))
                     .child(self.btn(
                         format!("now-{}", kind.key()),
-                        "立即提醒",
+                        t.remind_now,
                         BtnStyle::Primary,
                         cx,
                         move |this, _w, cx| this.trigger_now(kind, cx),
@@ -693,6 +757,9 @@ fn labeled_row(label: &'static str, right: impl IntoElement) -> Div {
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let idle_paused = self.state.borrow().idle_paused;
+        // 界面语言：每次重绘时读取（切换语言后 cx.notify() 会立刻用新文案重绘）
+        let lang = self.config.lang();
+        let t = lang.t();
 
         let header = div()
             .flex()
@@ -709,7 +776,7 @@ impl Render for MainView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0x0F172A))
-                            .child("健康提醒"),
+                            .child(t.app_title),
                     )
                     .child(
                         div()
@@ -720,15 +787,15 @@ impl Render for MainView {
                                 rgb(0x64748B)
                             })
                             .child(if idle_paused {
-                                "已暂停：键鼠离开中，回来后重置全部计时"
+                                t.subtitle_idle
                             } else {
-                                "护眼 · 喝水 · 久坐起身"
+                                t.subtitle
                             }),
                     ),
             )
             .child(self.btn(
                 "reset-all".into(),
-                "重置全部",
+                t.reset_all,
                 BtnStyle::Soft,
                 cx,
                 |this, _w, cx| this.reset_all(cx),
@@ -752,29 +819,30 @@ impl Render for MainView {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(0x0F172A))
-                    .child("通用"),
+                    .child(t.section_general),
             )
             .child(labeled_row(
-                "护眼倒计时",
-                self.stepper_el("eye-cd", NumField::EyeCountdown, "秒", window, cx),
+                t.eye_countdown_label,
+                self.stepper_el("eye-cd", NumField::EyeCountdown, t.unit_sec, window, cx),
             ))
             .child(labeled_row(
-                "推迟后再提醒",
-                self.stepper_el("snooze", NumField::Snooze, "分钟", window, cx),
+                t.snooze_delay_label,
+                self.stepper_el("snooze", NumField::Snooze, t.unit_min, window, cx),
             ))
             .child(labeled_row(
-                "键鼠空闲多久算离开",
-                self.stepper_el("idle", NumField::IdleReset, "分钟", window, cx),
+                t.idle_reset_label,
+                self.stepper_el("idle", NumField::IdleReset, t.unit_min, window, cx),
             ))
             .child(labeled_row(
-                "开机自启",
+                t.autostart_label,
                 self.toggle_el(
                     "t-auto",
                     platform::autostart_enabled(),
                     ToggleAction::Autostart,
                     cx,
                 ),
-            ));
+            ))
+            .child(labeled_row(t.language_label, self.lang_switch(t, cx)));
 
         let footer = div()
             .flex()
@@ -793,7 +861,7 @@ impl Render for MainView {
                         div()
                             .text_size(px(11.0))
                             .text_color(rgb(0x64748B))
-                            .child("提示：点击数字直接输入，回车或点别处确认，Esc 取消"),
+                            .child(t.tip),
                     )
                     .child(
                         div()
@@ -805,7 +873,7 @@ impl Render for MainView {
             )
             .child(self.btn(
                 "hide-to-tray".into(),
-                "隐藏到托盘",
+                t.hide_to_tray,
                 BtnStyle::Soft,
                 cx,
                 |_this, window, _cx| window.remove_window(),

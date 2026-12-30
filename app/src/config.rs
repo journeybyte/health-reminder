@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Lang, Language};
+
 pub const APP_DIR_NAME: &str = "health-reminder";
 pub const CONFIG_FILE_NAME: &str = "config.json";
 
@@ -27,6 +29,8 @@ pub struct Config {
     pub snooze_min: u32,
     /// 键鼠空闲超过多久算“离开”，回来后重置全部计时
     pub idle_reset_min: u32,
+    /// 界面语言：`auto`（跟随系统，默认）/ `zh` / `en`
+    pub language: Language,
 
     // ---- 仅命令行调试用，不持久化 ----
     #[serde(skip)]
@@ -41,6 +45,9 @@ pub struct Config {
     pub dev_snooze_sec: Option<u64>,
     #[serde(skip)]
     pub dev_idle_sec: Option<u64>,
+    /// `--lang zh|en|auto`：本轮进程临时指定语言，不写回配置文件
+    #[serde(skip)]
+    pub dev_lang: Option<Language>,
 }
 
 impl Default for Config {
@@ -55,12 +62,14 @@ impl Default for Config {
             stand_interval_min: 60,
             snooze_min: 5,
             idle_reset_min: 3,
+            language: Language::Auto,
             dev_eye_sec: None,
             dev_water_sec: None,
             dev_stand_sec: None,
             dev_countdown_sec: None,
             dev_snooze_sec: None,
             dev_idle_sec: None,
+            dev_lang: None,
         }
     }
 }
@@ -132,6 +141,11 @@ impl Config {
     }
 
     // ---- 运行时实际生效的秒数（优先用命令行调试值）----
+
+    /// 当前实际生效的界面语言：`--lang` 调试覆盖 > 配置项（auto 时看系统语言）
+    pub fn lang(&self) -> Lang {
+        self.dev_lang.unwrap_or(self.language).resolve()
+    }
 
     pub fn eye_countdown(&self) -> u32 {
         self.dev_countdown_sec.unwrap_or(self.eye_countdown_sec)
