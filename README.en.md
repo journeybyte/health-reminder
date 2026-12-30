@@ -1,6 +1,6 @@
 # health-reminder
 
-A lightweight health reminder for Windows desktop: **stand up · drink water · eye rest (20-20-20)** — a native Rust + GPUI app that lives in the system tray. No WebView, fast startup, low footprint.
+A lightweight health reminder for Windows and macOS desktop: **stand up · drink water · eye rest (20-20-20)** — a native Rust + GPUI app that lives in the system tray / menu bar. No WebView, fast startup, low footprint.
 
 [简体中文](README.md) · [Roadmap](docs/ROADMAP.md) · [App details & verification notes](app/README.md)
 
@@ -14,9 +14,9 @@ A lightweight health reminder for Windows desktop: **stand up · drink water · 
 - **Reminder card**: borderless always-on-top toast in the bottom-right corner with a slide-in animation; "Done / Snooze N min"; the eye rest card closes itself when its countdown ends
 - **Pause while reminding**: while a card is open all countdowns are frozen (that reminder shows "Reminding…", the other two show "Paused"); after "Done" its next round starts from that moment, the others resume where they left off
 - **Idle detection**: pauses timers when keyboard/mouse are idle past the threshold, and resets all timers when you come back
-- **Tray icon**: left click opens the main window (or restores / brings it to front), right click opens the menu (Open / Test eye / water / stand / Quit); closing the main window just hides it to the tray
-- **System integration**: single instance, run at login (HKCU Run, no admin needed), settings persisted to `%APPDATA%\health-reminder\config.json`
-- **Small**: release exe is ~13 MB with no console window; line icons are embedded SVGs; the app icon ships with 9 sizes (16–256) embedded in the exe
+- **Tray icon**: on Windows, left click opens the main window (or restores / brings it to front), right click opens the menu (Open / Test eye / water / stand / Quit); on macOS the menu bar icon opens the menu on click (it contains "打开主页面" / Open main window); closing the main window just hides it to the tray / menu bar
+- **System integration**: single instance, run at login (Windows: HKCU Run registry value; macOS: a LaunchAgent in `~/Library/LaunchAgents`; no admin rights needed), settings persisted to `%APPDATA%\health-reminder\config.json` (Windows) or `~/Library/Application Support/health-reminder/config.json` (macOS)
+- **Small**: Windows release exe is ~13–14 MB with no console window; macOS ships as a universal binary (Apple Silicon + Intel in one `.app`); line icons are embedded SVGs; the app icon ships multi-size (9 sizes 16–256 embedded in the Windows exe; a 16–1024 `.icns` inside the macOS `.app`)
 
 | Reminder cards (water / stand / eye) | App icon |
 | --- | --- |
@@ -24,15 +24,38 @@ A lightweight health reminder for Windows desktop: **stand up · drink water · 
 
 ## Download / Quick start
 
-Grab `health-reminder-windows-x64.zip` from [Releases](../../releases), unzip and run `health-reminder.exe` (Windows 10 / 11, 64-bit).
+Grab the archive for your platform from [Releases](../../releases):
 
-Build from source (requires Rust stable, MSVC Build Tools and the Windows SDK):
+| Platform | File | How to use |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | `health-reminder-windows-x64.zip` | Unzip and run `health-reminder.exe` |
+| macOS (Apple Silicon + Intel universal) | `health-reminder-macos-universal.zip` | Unzip, move `HealthReminder.app` to Applications, open it |
 
-```powershell
-cd app
-cargo build --release
-.\target\release\health-reminder.exe
+**About macOS code signing**: as is standard for commercial distribution, a Developer ID certificate from the Apple Developer Program ($99/year) is used to sign and notarize the app. The CI workflow already supports this path: set the repository secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`, `MACOS_NOTARY_PASSWORD` and every build is signed with Developer ID, notarized with `notarytool` and stapled — users can then double-click to open. **Without those secrets** CI ad-hoc signs the app: no developer account required and the feature set is identical, but since there is no notarization, Gatekeeper will stop the first launch after downloading — right-click the app → Open → Open, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/HealthReminder.app
 ```
+
+Build from source:
+
+- Windows (Rust stable, MSVC Build Tools and the Windows SDK):
+
+  ```powershell
+  cd app
+  cargo build --release
+  .\target\release\health-reminder.exe
+  ```
+
+- macOS (Rust stable, Xcode Command Line Tools):
+
+  ```bash
+  cd app
+  cargo build --release           # host architecture
+  ./target/release/health-reminder
+  ```
+
+  To get the universal `.app` (both architectures merged, icon + Info.plist) just follow the `macos-universal` job script in `.github/workflows/build-release.yml`
 
 Useful CLI flags (debug overrides apply to this process only and are not saved):
 
@@ -40,14 +63,14 @@ Useful CLI flags (debug overrides apply to this process only and are not saved):
 | --- | --- |
 | `--hidden` | Start in the tray only, don't open the main window |
 | `--autostart` | Passed by the autostart entry (same as `--hidden`) |
-| `--log <file>` | Log file path (default `%TEMP%\health-reminder.log`) |
+| `--log <file>` | Log file path (default `health-reminder.log` in the system temp dir, `%TEMP%` on Windows) |
 | `--eye-sec` / `--water-sec` / `--stand-sec <sec>` | Override the interval of a reminder (for testing) |
 | `--countdown <sec>` / `--snooze <sec>` / `--idle-sec <sec>` | Override eye countdown / snooze length / idle timeout |
 | `--help` | Show usage |
 
 ## Configuration
 
-`%APPDATA%\health-reminder\config.json` (edit then restart; changes made in the main window are saved immediately):
+`%APPDATA%\health-reminder\config.json` (Windows) / `~/Library/Application Support/health-reminder/config.json` (macOS). Edit then restart; changes made in the main window are saved immediately:
 
 | Field | Default | Range | Description |
 | --- | --- | --- | --- |
@@ -64,14 +87,14 @@ Useful CLI flags (debug overrides apply to this process only and are not saved):
 ```
 health-reminder/
 ├─ app/                   # the app (Rust + GPUI), details in app/README.md
-│  ├─ src/                # main / main_window / card / config / reminder / platform / assets
-│  ├─ assets/             # icons/*.svg (UI line icons) + brand/ (app icon source & artifacts)
-│  ├─ build.rs            # embeds app.ico into the exe resource
+│  ├─ src/                # main / main_window / card / config / reminder / platform (Windows + macOS) / assets
+│  ├─ assets/             # icons/*.svg (UI line icons) + brand/ (app icon source & artifacts: ico / icns / tray-*.rgba)
+│  ├─ build.rs            # Windows: embeds app.ico into the exe resource
 │  └─ docs/               # screenshots
-├─ tools/icon-gen/        # icon generator: icon.svg → app.ico / tray-32.rgba / preview
+├─ tools/icon-gen/        # icon generator: icon.svg → app.ico / app.icns / tray-32.rgba / tray-22.rgba / preview
 ├─ docs/ROADMAP.md        # plan for upcoming enhancements
 ├─ spikes/                # early GPUI proof-of-concept + memory/CPU sampling script
-├─ .github/workflows/     # GitHub Actions: build + package exe + release on tags
+├─ .github/workflows/     # GitHub Actions: Windows exe + macOS universal .app, aggregate release on tags
 ├─ LICENSE                # MIT
 └─ README.md / README.en.md
 ```

@@ -67,9 +67,28 @@ impl Default for Config {
 
 impl Config {
     pub fn config_dir() -> PathBuf {
-        match std::env::var("APPDATA") {
-            Ok(appdata) if !appdata.is_empty() => PathBuf::from(appdata).join(APP_DIR_NAME),
-            _ => std::env::temp_dir().join(APP_DIR_NAME),
+        #[cfg(windows)]
+        {
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                if !appdata.is_empty() {
+                    return PathBuf::from(appdata).join(APP_DIR_NAME);
+                }
+            }
+            std::env::temp_dir().join(APP_DIR_NAME)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // ~/Library/Application Support/health-reminder
+            if let Some(home) = std::env::var_os("HOME") {
+                return PathBuf::from(home)
+                    .join("Library/Application Support")
+                    .join(APP_DIR_NAME);
+            }
+            std::env::temp_dir().join(APP_DIR_NAME)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            std::env::temp_dir().join(APP_DIR_NAME)
         }
     }
 

@@ -23,14 +23,16 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AsyncApp, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, point, prelude::*, px, size,
+    AnyWindowHandle, App, AsyncApp, Bounds, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_platform::application;
 use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
+    Icon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuEventHandler, MenuItem, PredefinedMenuItem},
 };
+#[cfg(windows)]
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use card::ReminderCard;
 use config::Config;
@@ -76,8 +78,10 @@ pub struct AppState {
     pub popup_since: Option<Instant>,
     /// 主页面窗口是否开着
     pub main_open: bool,
-    /// 主页面窗口的原生 HWND（0 = 没有）；窗口已开着时托盘再点一次，用它把窗口提到前台
+    /// 主页面窗口的原生 HWND（0 = 没有）；窗口已开着时托盘再点一次，用它把窗口提到前台（Windows 用）
     pub main_hwnd: isize,
+    /// 主页面窗口的 GPUI 句柄；窗口已开着时托盘再点一次，用它把窗口提到前台（macOS 用）
+    pub main_window: Option<AnyWindowHandle>,
     /// 键鼠空闲超过阈值时暂停计时
     pub idle_paused: bool,
 }
@@ -92,6 +96,7 @@ impl AppState {
             popup_since: None,
             main_open: false,
             main_hwnd: 0,
+            main_window: None,
             idle_paused: false,
         };
         s.reschedule_all();
@@ -165,75 +170,100 @@ enum Msg {
 }
 
 // ---------------------------------------------------------------------------
-// 托盘图标：由 tools/icon-gen 从 assets/brand/icon.svg 光栅化出的 32x32 直通 RGBA
+// 托盘图标：由 tools/icon-gen 从 assets/brand/icon.svg 光栅化出的直通 RGBA
+// （Windows 32x32；macOS 菜单栏 22x22）
 // ---------------------------------------------------------------------------
 
 fn make_tray_icon() -> Icon {
-    // 4096 字节 = 32 * 32 * 4（RGBA），编译期嵌入
-    const TRAY_RGBA: &[u8] = include_bytes!("../assets/brand/tray-32.rgba");
-    Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32).expect("托盘图标 RGBA 不合法")
+    #[cfg(windows)]
+    {
+        // 4096 字节 = 32 * 32 * 4（RGBA），编译期嵌入
+        const TRAY_RGBA: &[u8] = include_bytes!("../assets/brand/tray-32.rgba");
+        Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32).expect("托盘图标 RGBA 不合法")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // 1936 字节 = 22 * 22 * 4（RGBA）：macOS 菜单栏图标按点（pt）渲染
+        const TRAY_RGBA: &[u8] = include_bytes!("../assets/brand/tray-22.rgba");
+        Icon::from_rgba(TRAY_RGBA.to_vec(), 22, 22).expect("托盘图标 RGBA 不合法")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        const TRAY_RGBA: &[u8] = include_bytes!("../assets/brand/tray-32.rgba");
+        Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32).expect("托盘图标 RGBA 不合法")
+    }
 }
 
-/// 在独立线程创建托盘图标，并维持 Win32 消息循环（tray-icon 在 Windows 上的要求）。
+/// 组装托盘图标 + 菜单 + 事件处理（Windows / macOS 共用）。
+fn build_tray(tx: async_channel::Sender<Msg>) -> tray_icon::TrayIcon {
+    let menu = Menu::new();
+    let item_main = MenuItem::with_id("main", "打开主页面", true, None);
+    let item_eye = MenuItem::with_id("test_eye", "立即护眼（测试）", true, None);
+    let item_water = MenuItem::with_id("test_water", "立即喝水（测试）", true, None);
+    let item_stand = MenuItem::with_id("test_stand", "立即起身（测试）", true, None);
+    let item_quit = MenuItem::with_id("quit", "退出", true, None);
+    menu.append_items(&[
+        &item_main,
+        &PredefinedMenuItem::separator(),
+        &item_eye,
+        &item_water,
+        &item_stand,
+        &PredefinedMenuItem::separator(),
+        &item_quit,
+    ])
+    .expect("组装托盘菜单失败");
+
+    let builder = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("健康提醒")
+        .with_icon(make_tray_icon());
+    // Windows：左键单击托盘图标直接打开主页面（默认左键会弹菜单，这里关掉；右键仍然弹菜单）。
+    // macOS：保持系统惯例 —— 单击菜单栏图标弹菜单（菜单里有「打开主页面」）。
+    #[cfg(windows)]
+    let builder = builder.with_menu_on_left_click(false);
+    let tray = builder.build().expect("创建托盘图标失败");
+
+    #[cfg(windows)]
+    let tx_click = tx.clone(); // 左键单击托盘要用；剩下的 tx 给菜单事件闭包
+    let handler: MenuEventHandler = std::sync::Arc::new(move |event: MenuEvent| {
+        let msg = match event.id().0.as_str() {
+            "main" => Some(Msg::OpenMain),
+            "test_eye" => Some(Msg::Trigger(Kind::Eye)),
+            "test_water" => Some(Msg::Trigger(Kind::Water)),
+            "test_stand" => Some(Msg::Trigger(Kind::Stand)),
+            "quit" => Some(Msg::Quit),
+            _ => None,
+        };
+        if let Some(msg) = msg {
+            let _ = tx.send_blocking(msg);
+        }
+    });
+    MenuEvent::set_event_handler(Some(handler));
+
+    // Windows：托盘图标左键单击（松开时触发）→ 打开主页面 / 已打开则提到前台
+    #[cfg(windows)]
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            log("tray_left_click");
+            let _ = tx_click.send_blocking(Msg::OpenMain);
+        }
+    }));
+
+    tray
+}
+
+/// Windows：在独立线程创建托盘图标，并维持 Win32 消息循环（tray-icon 在 Windows 上的要求）。
+#[cfg(windows)]
 fn spawn_tray(tx: async_channel::Sender<Msg>) {
     std::thread::Builder::new()
         .name("tray".into())
         .spawn(move || {
-            let menu = Menu::new();
-            let item_main = MenuItem::with_id("main", "打开主页面", true, None);
-            let item_eye = MenuItem::with_id("test_eye", "立即护眼（测试）", true, None);
-            let item_water = MenuItem::with_id("test_water", "立即喝水（测试）", true, None);
-            let item_stand = MenuItem::with_id("test_stand", "立即起身（测试）", true, None);
-            let item_quit = MenuItem::with_id("quit", "退出", true, None);
-            menu.append_items(&[
-                &item_main,
-                &PredefinedMenuItem::separator(),
-                &item_eye,
-                &item_water,
-                &item_stand,
-                &PredefinedMenuItem::separator(),
-                &item_quit,
-            ])
-            .expect("组装托盘菜单失败");
-
-            let tray = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                // 左键单击托盘图标直接打开主页面（默认左键会弹菜单，这里关掉；右键仍然弹菜单）
-                .with_menu_on_left_click(false)
-                .with_tooltip("健康提醒")
-                .with_icon(make_tray_icon())
-                .build()
-                .expect("创建托盘图标失败");
-
-            let tx_click = tx.clone(); // 左键单击托盘要用；剩下的 tx 给菜单事件闭包
-            let handler: MenuEventHandler = std::sync::Arc::new(move |event: MenuEvent| {
-                let msg = match event.id().0.as_str() {
-                    "main" => Some(Msg::OpenMain),
-                    "test_eye" => Some(Msg::Trigger(Kind::Eye)),
-                    "test_water" => Some(Msg::Trigger(Kind::Water)),
-                    "test_stand" => Some(Msg::Trigger(Kind::Stand)),
-                    "quit" => Some(Msg::Quit),
-                    _ => None,
-                };
-                if let Some(msg) = msg {
-                    let _ = tx.send_blocking(msg);
-                }
-            });
-            MenuEvent::set_event_handler(Some(handler));
-
-            // 托盘图标左键单击（松开时触发）→ 打开主页面 / 已打开则提到前台
-            TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    log("tray_left_click");
-                    let _ = tx_click.send_blocking(Msg::OpenMain);
-                }
-            }));
-
+            let tray = build_tray(tx);
             log("tray_ready");
 
             // 托盘图标的隐藏窗口依赖线程消息泵，这里手动 pump
@@ -251,6 +281,15 @@ fn spawn_tray(tx: async_channel::Sender<Msg>) {
             log("tray_thread_exit");
         })
         .expect("启动托盘线程失败");
+}
+
+/// macOS：托盘必须在主线程创建 —— 直接在 `application().run` 的主线程回调里建（见 main）。
+#[cfg(target_os = "macos")]
+fn spawn_tray(tx: async_channel::Sender<Msg>) {
+    let tray = build_tray(tx);
+    log("tray_ready");
+    // 托盘要跟着进程活到退出：泄漏这个句柄（进程退出时由系统回收）
+    std::mem::forget(tray);
 }
 
 // ---------------------------------------------------------------------------
@@ -319,9 +358,25 @@ const MAIN_H: f32 = 840.0;
 fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
     if state.borrow().main_open {
         // 已经开着：从托盘再点一次时别再什么都不做，把窗口还原 / 提到前台
-        let hwnd = state.borrow().main_hwnd;
-        let ok = platform::bring_to_front(hwnd);
-        log(format!("main_brought_to_front ok={ok}"));
+        #[cfg(windows)]
+        {
+            let hwnd = state.borrow().main_hwnd;
+            let ok = platform::bring_to_front(hwnd);
+            log(format!("main_brought_to_front ok={ok}"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let handle = state.borrow().main_window;
+            let mut ok = false;
+            if let Some(h) = handle {
+                // 先把整个 app 激活到前台，再让主页面窗口订单到最前（最小化的窗口会被还原）
+                cx.activate(true);
+                ok = h
+                    .update(cx, |_view, window, _cx| window.activate_window())
+                    .is_ok();
+            }
+            log(format!("main_brought_to_front ok={ok}"));
+        }
         return;
     }
     let bounds = Bounds::centered(None, size(px(MAIN_W), px(MAIN_H)), cx);
@@ -342,8 +397,12 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
     state.borrow_mut().main_open = true;
     let st = state.clone();
     cx.open_window(options, move |window, cx| {
-        // 记下原生 HWND：窗口已经开着时，托盘再点一次用它把主页面提到前台
-        st.borrow_mut().main_hwnd = platform::window_hwnd(window);
+        // 记下窗口句柄：窗口已经开着时，托盘再点一次用它把主页面提到前台
+        {
+            let mut s = st.borrow_mut();
+            s.main_hwnd = platform::window_hwnd(window); // Windows：HWND
+            s.main_window = Some(window.window_handle()); // macOS：GPUI 窗口句柄
+        }
         cx.new(|cx| MainView::new(cx, st))
     })
     .detach_and_log_err(cx);
@@ -460,7 +519,6 @@ fn main() {
     ));
 
     let (tx, rx) = async_channel::unbounded::<Msg>();
-    spawn_tray(tx.clone());
 
     let state = Rc::new(RefCell::new(AppState::new(config)));
     // 默认启动即打开主页面；--hidden / --autostart 时只驻留托盘
@@ -473,6 +531,9 @@ fn main() {
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             log("gpui_app_launching");
+
+            // 托盘图标：Windows 会另起线程跑消息泵；macOS 必须在主线程创建，所以在这里调用
+            spawn_tray(tx);
 
             // 任务 1：消费托盘消息（立即测试 / 打开设置 / 退出）
             let rx = rx.clone();

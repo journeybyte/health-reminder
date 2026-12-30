@@ -105,6 +105,7 @@ impl MainView {
             let mut s = st.borrow_mut();
             s.main_open = false;
             s.main_hwnd = 0;
+            s.main_window = None;
             log("main_closed");
         });
         let focus_handles: Vec<FocusHandle> = (0..NUM_FIELDS).map(|_| cx.focus_handle()).collect();

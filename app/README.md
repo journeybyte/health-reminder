@@ -1,7 +1,8 @@
 # health-reminder（app）
 
-正式应用：Rust + GPUI 的原生 Windows 健康提醒助手（托盘常驻、无 WebView）。
-最早的验证 spike 还留在 `../spikes/gpui-demo`，这里是继续开发的版本。
+正式应用：Rust + GPUI 的原生桌面健康提醒助手（Windows / macOS，托盘 / 菜单栏常驻、无 WebView）。
+最早的验证 spike 还留在 `../spikes/gpui-demo`，这里是继续开发的版本。macOS 版与 Windows 版共用同一套 UI / 调度逻辑，
+平台差异集中在 `src/platform.rs`（空闲检测、开机自启、单实例锁、窗口置前）与 `src/main.rs` 的托盘创建方式。
 
 ![主页面](docs/main.png)
 
@@ -22,7 +23,7 @@
   - 320ms 滑入 + 淡入；「完成 / 喝完了 / 活动完了」关窗；「推迟 N 分钟」关窗并把该提醒改到 N 分钟后（N 可配）。
 - **空闲检测**：`GetLastInputInfo` 读键鼠空闲时长；超过「离开重置」阈值就暂停计时并记日志，回来（空闲归零）后重置全部计时。
 - **托盘图标**：**左键单击** = 打开主页面（已开着就还原 / 提到前台，最小化也能拉回来）；**右键**弹菜单：打开主页面；立即护眼 / 喝水 / 起身（测试）；退出。
-- **持久化与系统集成**：配置存 `%APPDATA%\health-reminder\config.json`；开机自启写 `HKCU\...\Run`（无需管理员）；单实例（`instance.lock` 独占锁）；release 版是 windows 子系统，不带黑框控制台。
+- **持久化与系统集成**：配置存 `%APPDATA%\health-reminder\config.json`（Windows）/ `~/Library/Application Support/health-reminder/config.json`（macOS）；开机自启 Windows 写 `HKCU\...\Run`，macOS 写 `~/Library/LaunchAgents/com.journeybyte.health-reminder.plist`（均无需管理员）；单实例（`instance.lock`，Windows 独占打开 / macOS 文件锁）；Windows release 版是 windows 子系统，不带黑框控制台；macOS 托盘在主线程创建（`tray-icon` 的要求），单击菜单栏图标弹菜单。
 
 | 主页面 | 喝水卡片 |
 | --- | --- |

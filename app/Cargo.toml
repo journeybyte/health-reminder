@@ -12,6 +12,9 @@ tray-icon = "0.29"
 async-channel = "2.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# 仅 Windows 需要：拿 HWND 做窗口置前 / 去标题栏样式 / 托盘消息泵
+[target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -22,8 +25,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
 ] }
 
-[build-dependencies]
-# 构建脚本用它把 app.ico 编进 exe 资源（任务栏 / 资源管理器显示应用图标）
+# 仅 Windows 需要：构建脚本用 winresource 把 app.ico 编进 exe 资源（任务栏 / 资源管理器显示应用图标）；
+# macOS 的图标打进 .app 包的 AppIcon.icns，由 CI 组装 .app 时拷贝
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
 [profile.release]

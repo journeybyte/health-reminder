@@ -11,6 +11,9 @@ permissions:
   contents: write
 
 jobs:
+  # -------------------------------------------------------------------------
+  # Windows x64：单个 exe + 说明文件
+  # -------------------------------------------------------------------------
   windows-x64:
     runs-on: windows-latest
     defaults:
@@ -48,10 +51,144 @@ jobs:
           path: app/health-reminder-windows-x64.zip
           if-no-files-found: error
 
-      # 推一个形如 v0.1.0 的 tag 时，自动创建 GitHub Release 并附上 exe 压缩包
-      - name: Publish GitHub Release (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  # -------------------------------------------------------------------------
+  # macOS 通用版（Apple Silicon + Intel 合并成一个 .app）
+  #
+  # 签名策略（商业主流做法）：
+  # - 配置了 secrets（Developer ID 证书 + 公证凭据）→ Developer ID 正式签名 + Apple 公证 + staple
+  #   需要：MACOS_CERT_P12（base64 的 .p12）、MACOS_CERT_PASSWORD、MACOS_SIGN_IDENTITY、
+  #         MACOS_NOTARY_APPLE_ID、MACOS_NOTARY_TEAM_ID、MACOS_NOTARY_PASSWORD
+  # - 没配置 → ad-hoc 签名，本机可用；下载到别的 Mac 首次打开需右键 → 打开（或 xattr -dr com.apple.quarantine）
+  # -------------------------------------------------------------------------
+  macos-universal:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+      MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable, arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: macos-universal
+
+      - name: Build release (arm64)
+        run: cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Build release (x86_64)
+        run: cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Assemble HealthReminder.app, sign and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="dist/HealthReminder.app"
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          rm -rf dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+          # 1) lipo 把两个架构合并成一个通用二进制
+          lipo -create -output "$APP/Contents/MacOS/health-reminder" \
+            target/aarch64-apple-darwin/release/health-reminder \
+            target/x86_64-apple-darwin/release/health-reminder
+          chmod +x "$APP/Contents/MacOS/health-reminder"
+          echo "==> 架构：$(lipo -archs "$APP/Contents/MacOS/health-reminder")"
+
+          # 2) 图标 + Info.plist（LSUIElement=true：只驻留菜单栏，不占 Dock）
+          cp assets/brand/app.icns "$APP/Contents/Resources/AppIcon.icns"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Health Reminder</string>
+            <key>CFBundleDisplayName</key><string>健康提醒</string>
+            <key>CFBundleIdentifier</key><string>com.journeybyte.health-reminder</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleExecutable</key><string>health-reminder</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>LSMinimumSystemVersion</key><string>10.15</string>
+            <key>LSUIElement</key><true/>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict>
+          </plist>
+          PLIST
+
+          # 3) 签名 + 打包
+          if [[ -n "${MACOS_CERT_P12:-}" && -n "${MACOS_CERT_PASSWORD:-}" && -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+            echo "==> 使用 Developer ID 正式签名 + Apple 公证"
+            KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+            echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+            security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN" >/dev/null
+            security list-keychain -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+            codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            ditto -c -k --keepParent "$APP" health-reminder-macos-universal.zip
+            xcrun notarytool submit health-reminder-macos-universal.zip \
+              --apple-id "$MACOS_NOTARY_APPLE_ID" \
+              --team-id "$MACOS_NOTARY_TEAM_ID" \
+              --password "$MACOS_NOTARY_PASSWORD" \
+              --wait
+            xcrun stapler staple "$APP"
+            rm -f health-reminder-macos-universal.zip
+          else
+            echo "==> 未配置 Apple Developer ID secrets，使用 ad-hoc 签名"
+            echo "    本机日常可用；其他 Mac 首次打开需右键 → 打开"
+            codesign --force --sign - "$APP"
+          fi
+
+          ditto -c -k --keepParent "$APP" health-reminder-macos-universal.zip
+          ls -lh health-reminder-macos-universal.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: health-reminder-macos-universal
+          path: app/health-reminder-macos-universal.zip
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # 推一个形如 v0.1.0 的 tag 时，汇总两个平台的压缩包，自动创建 GitHub Release
+  # （单独一个 job 汇总：避免两个平台并行建同一个 Release 撞车）
+  # -------------------------------------------------------------------------
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-x64, macos-universal]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: health-reminder-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/health-reminder-windows-x64.zip
+          files: dist/*.zip
           generate_release_notes: true
