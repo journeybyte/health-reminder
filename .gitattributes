@@ -4,4 +4,5 @@
 # 二进制资源
 *.png binary
 *.ico binary
+*.icns binary
 *.rgba binary
