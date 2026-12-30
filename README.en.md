@@ -87,4 +87,4 @@ Planned enhancements (defer reminders in fullscreen / do-not-disturb / lock scre
 
 ## License
 
-[MIT](LICENSE) © 2026 zhangchaojie
+[MIT](LICENSE) © 2026 journeybyte

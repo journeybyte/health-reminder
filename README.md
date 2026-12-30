@@ -88,4 +88,4 @@ health-reminder/
 
 ## License
 
-[MIT](LICENSE) © 2026 zhangchaojie
+[MIT](LICENSE) © 2026 journeybyte
