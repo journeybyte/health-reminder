@@ -1,0 +1,7 @@
+# 统一用 LF，避免 Windows 检出时行尾混乱（脚本 / 源码 / 文档都用 LF 没问题）
+* text=auto eol=lf
+
+# 二进制资源
+*.png binary
+*.ico binary
+*.rgba binary

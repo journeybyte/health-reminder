@@ -1,0 +1,6 @@
+# Rust
+target/
+**/target/
+
+# 日志 / 临时产物
+*.log
