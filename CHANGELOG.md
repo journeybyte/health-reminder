@@ -6,6 +6,23 @@
 
 暂无。
 
+## [0.1.1] - 2026-12-31
+
+### Added
+
+- 单元测试：配置默认值与范围夹取、CLI 参数解析、i18n 文案、`NumField::range` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定
+- 本地 pre-push 门禁 `.githooks/pre-push`：push 前依次执行 fmt / clippy（`-D warnings`）/ 单元测试 / release 构建，失败即阻止推送
+- CI 新增 `verify` job：fmt / clippy / 单元测试通过后才进入 `windows-x64`、`macos-universal` 构建
+
+### Changed
+
+- CI：`push main` 只跑 `verify`，双平台构建仅在 pull request、`v*` tag 与手动触发时执行；新增按 ref 分组的 `concurrency`，避免同一提交重复构建与 macOS runner 争抢
+- 代码对齐 rustfmt 格式并清理 clippy 警告
+
+### Fixed
+
+- 提醒卡片「推迟」按钮文案多一个空格（`推迟 5  分钟` → `推迟 5 分钟`）
+
 ## [0.1.0] - 2026-12-31
 
 首个公开版本。
