@@ -4,7 +4,7 @@
 
 - **health-reminder**：轻量健康提醒桌面应用（Windows 10 / 11 x64、macOS 10.15+ 通用二进制），Rust + GPUI 原生实现，无 WebView，托盘 / 菜单栏常驻
 - 三档提醒：护眼 20-20-20（带倒计时环）、喝水、久坐起身；支持主页面设置、提醒卡片、空闲暂停、单实例、开机自启、中英双语
-- 仓库 `https://github.com/journeybyte/health-reminder`，许可证 MIT（© 2026 journeybyte），当前版本 `0.1.2`（`app/Cargo.toml`）
+- 仓库 `https://github.com/journeybyte/health-reminder`，许可证 MIT（© 2026 journeybyte），当前版本 `0.1.3`（`app/Cargo.toml`）
 
 ## 技术栈
 
@@ -24,7 +24,7 @@
 
 ```
 health-reminder/
-├─ app/                      # 桌面应用 crate（Cargo.toml：health-reminder 0.1.2）
+├─ app/                      # 桌面应用 crate（Cargo.toml：health-reminder 0.1.3）
 │  ├─ src/                   # 单一二进制，模块见 docs/COMPONENT.md
 │  ├─ assets/icons/          # 界面线性 SVG（eye / droplet / stand），编译期由 assets.rs 内嵌
 │  ├─ assets/brand/          # 图标源 icon.svg 及生成物 app.ico / app.icns / tray-32.rgba / tray-22.rgba

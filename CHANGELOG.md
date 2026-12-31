@@ -6,6 +6,12 @@
 
 暂无。
 
+## [0.1.3] - 2026-12-31
+
+### Fixed
+
+- macOS 版界面不显示任何文字（只剩图标、开关与色块）：`gpui_platform` 未启用 `font-kit` feature，macOS 平台后端会静默退化为 `NoopTextSystem`；`app/Cargo.toml` 现在显式为 `gpui_platform` 开启 `font-kit`（Windows 的 DirectWrite 文本系统不受影响）
+
 ## [0.1.2] - 2026-12-31
 
 ### Changed
