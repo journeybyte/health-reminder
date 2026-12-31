@@ -78,10 +78,10 @@ impl Config {
     pub fn config_dir() -> PathBuf {
         #[cfg(windows)]
         {
-            if let Ok(appdata) = std::env::var("APPDATA") {
-                if !appdata.is_empty() {
-                    return PathBuf::from(appdata).join(APP_DIR_NAME);
-                }
+            if let Ok(appdata) = std::env::var("APPDATA")
+                && !appdata.is_empty()
+            {
+                return PathBuf::from(appdata).join(APP_DIR_NAME);
             }
             std::env::temp_dir().join(APP_DIR_NAME)
         }
@@ -157,5 +157,142 @@ impl Config {
 
     pub fn idle_reset_secs(&self) -> u64 {
         self.dev_idle_sec.unwrap_or(self.idle_reset_min as u64 * 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    #[test]
+    fn default_matches_documented_values() {
+        let c = Config::default();
+        assert!(c.eye_enabled && c.water_enabled && c.stand_enabled);
+        assert_eq!(c.eye_interval_min, 20);
+        assert_eq!(c.eye_countdown_sec, 20);
+        assert_eq!(c.water_interval_min, 60);
+        assert_eq!(c.stand_interval_min, 60);
+        assert_eq!(c.snooze_min, 5);
+        assert_eq!(c.idle_reset_min, 3);
+        assert_eq!(c.language, Language::Auto);
+    }
+
+    #[test]
+    fn sanitized_clamps_below_min_to_lower_bounds() {
+        let c = Config {
+            eye_interval_min: 0,
+            eye_countdown_sec: 0,
+            water_interval_min: 0,
+            stand_interval_min: 0,
+            snooze_min: 0,
+            idle_reset_min: 0,
+            ..Config::default()
+        }
+        .sanitized();
+        assert_eq!(
+            (
+                c.eye_interval_min,
+                c.eye_countdown_sec,
+                c.water_interval_min,
+                c.stand_interval_min,
+                c.snooze_min,
+                c.idle_reset_min
+            ),
+            (1, 1, 1, 1, 1, 1)
+        );
+    }
+
+    #[test]
+    fn sanitized_clamps_above_max_to_upper_bounds() {
+        let c = Config {
+            eye_interval_min: u32::MAX,
+            eye_countdown_sec: u32::MAX,
+            water_interval_min: u32::MAX,
+            stand_interval_min: u32::MAX,
+            snooze_min: u32::MAX,
+            idle_reset_min: u32::MAX,
+            ..Config::default()
+        }
+        .sanitized();
+        assert_eq!(
+            (
+                c.eye_interval_min,
+                c.eye_countdown_sec,
+                c.water_interval_min,
+                c.stand_interval_min,
+                c.snooze_min,
+                c.idle_reset_min
+            ),
+            (120, 60, 240, 240, 30, 30)
+        );
+    }
+
+    #[test]
+    fn sanitized_keeps_in_range_values_untouched() {
+        let c = Config {
+            eye_interval_min: 45,
+            eye_countdown_sec: 10,
+            water_interval_min: 90,
+            stand_interval_min: 30,
+            snooze_min: 15,
+            idle_reset_min: 10,
+            ..Config::default()
+        }
+        .sanitized();
+        assert_eq!(c.eye_interval_min, 45);
+        assert_eq!(c.eye_countdown_sec, 10);
+        assert_eq!(c.water_interval_min, 90);
+        assert_eq!(c.stand_interval_min, 30);
+        assert_eq!(c.snooze_min, 15);
+        assert_eq!(c.idle_reset_min, 10);
+    }
+
+    #[test]
+    fn missing_json_fields_fall_back_to_defaults() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.eye_interval_min, 20);
+        assert_eq!(cfg.language, Language::Auto);
+        assert!(cfg.eye_enabled);
+    }
+
+    #[test]
+    fn invalid_language_in_json_is_rejected() {
+        assert!(serde_json::from_str::<Config>(r#"{"language":"fr"}"#).is_err());
+    }
+
+    #[test]
+    fn dev_fields_are_not_serialized() {
+        let c = Config {
+            dev_eye_sec: Some(6),
+            dev_lang: Some(Language::Zh),
+            ..Config::default()
+        };
+        let text = serde_json::to_string(&c).unwrap();
+        assert!(!text.contains("dev_"), "dev_* 字段不应写盘: {text}");
+        let back: Config = serde_json::from_str(&text).unwrap();
+        assert!(back.dev_eye_sec.is_none());
+        assert!(back.dev_lang.is_none());
+    }
+
+    #[test]
+    fn dev_overrides_take_priority_at_runtime() {
+        let mut c = Config {
+            language: Language::En,
+            ..Config::default()
+        };
+        assert_eq!(c.lang(), Lang::En);
+
+        c.dev_lang = Some(Language::Zh);
+        assert_eq!(c.lang(), Lang::Zh);
+
+        c.dev_countdown_sec = Some(4);
+        assert_eq!(c.eye_countdown(), 4);
+
+        c.dev_snooze_sec = Some(2);
+        assert_eq!(c.snooze_secs(), 2);
+
+        c.dev_idle_sec = Some(3600);
+        assert_eq!(c.idle_reset_secs(), 3600);
     }
 }

@@ -52,11 +52,11 @@ pub fn log(msg: impl AsRef<str>) {
     let elapsed = START.get_or_init(Instant::now).elapsed();
     let line = format!("[+{:>8.3}s] {}", elapsed.as_secs_f64(), msg.as_ref());
     if let Some(lock) = LOG_FILE.get() {
-        if let Ok(mut guard) = lock.lock() {
-            if let Some(file) = guard.as_mut() {
-                let _ = writeln!(file, "{line}");
-                let _ = file.flush();
-            }
+        if let Ok(mut guard) = lock.lock()
+            && let Some(file) = guard.as_mut()
+        {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
         }
     } else {
         // 日志文件还没初始化时（比如读配置出错）至少打印到控制台
@@ -122,6 +122,17 @@ impl AppState {
     /// 是否有提醒卡片正开着
     pub fn popup_open(&self) -> bool {
         self.popup.is_some()
+    }
+
+    /// 到期判定：卡片没开着时，按 `ALL_KINDS` 固定顺序取第一个「已启用且已到期」的提醒。
+    /// 卡片开着期间倒计时暂停，直接返回 `None`（空闲暂停由调度器在调用前处理）。
+    pub fn due_kind(&self, now: Instant) -> Option<Kind> {
+        if self.popup_open() {
+            return None;
+        }
+        ALL_KINDS
+            .into_iter()
+            .find(|k| k.enabled(&self.config) && now >= self.next_due[k.index()])
     }
 
     /// 按当前配置把三种提醒的到期时间都重置为“现在 + 各自间隔”。
@@ -304,11 +315,7 @@ pub fn set_tray_language(state: &AppState, lang: Lang) {
 /// Windows：在独立线程创建托盘图标，并维持 Win32 消息循环（tray-icon 在 Windows 上的要求）。
 /// 消息泵改用 `PeekMessage` 非阻塞轮询，顺便消费语言切换命令 `lang_rx`（25ms 一轮，开销可忽略）。
 #[cfg(windows)]
-fn spawn_tray(
-    tx: async_channel::Sender<Msg>,
-    lang: Lang,
-    lang_rx: async_channel::Receiver<Lang>,
-) {
+fn spawn_tray(tx: async_channel::Sender<Msg>, lang: Lang, lang_rx: async_channel::Receiver<Lang>) {
     std::thread::Builder::new()
         .name("tray".into())
         .spawn(move || {
@@ -382,7 +389,10 @@ const SCREEN_MARGIN: f32 = 24.0;
 const TASKBAR_ALLOWANCE: f32 = 56.0;
 
 pub(crate) fn open_reminder(cx: &mut App, kind: Kind, state: Rc<RefCell<AppState>>) {
-    let Some(display) = cx.primary_display().or_else(|| cx.displays().into_iter().next()) else {
+    let Some(display) = cx
+        .primary_display()
+        .or_else(|| cx.displays().into_iter().next())
+    else {
         log("popup_skipped reason=no_display");
         // 没有屏幕可用：撤销“当前卡片”标记，并把这一档推到下一个间隔，避免每秒重试
         let mut s = state.borrow_mut();
@@ -510,8 +520,16 @@ struct Args {
 }
 
 fn parse_args() -> Args {
+    parse_args_from(std::env::args().skip(1))
+}
+
+/// 参数解析本体：与 `std::env::args()` 解耦，便于单元测试。
+fn parse_args_from<I>(args: I) -> Args
+where
+    I: IntoIterator<Item = String>,
+{
     let mut a = Args::default();
-    let mut it = std::env::args().skip(1);
+    let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--log" => a.log_path = it.next().map(PathBuf::from),
@@ -704,14 +722,9 @@ fn main() {
                             s.idle_paused = false;
                             s.reschedule_all();
                             log(format!("idle_resumed idle_secs={idle} reset_all"));
-                        } else if !s.popup_open() {
-                            if let Some(k) = ALL_KINDS
-                                .into_iter()
-                                .find(|k| k.enabled(&s.config) && now >= s.next_due[k.index()])
-                            {
-                                s.open_popup(k);
-                                due = Some(k);
-                            }
+                        } else if let Some(k) = s.due_kind(now) {
+                            s.open_popup(k);
+                            due = Some(k);
                         }
                     }
 
@@ -732,4 +745,214 @@ fn main() {
         });
 
     log("gpui_app_exited");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Args {
+        parse_args_from(args.iter().map(|s| s.to_string()))
+    }
+
+    // ---- CLI 参数解析 ----
+
+    #[test]
+    fn parse_args_defaults_to_all_off() {
+        let a = parse(&[]);
+        assert!(!a.hidden && !a.autostart);
+        assert!(a.log_path.is_none());
+        assert!(a.eye_sec.is_none() && a.water_sec.is_none() && a.stand_sec.is_none());
+        assert!(a.countdown.is_none() && a.snooze.is_none() && a.idle_sec.is_none());
+        assert!(a.lang.is_none());
+    }
+
+    #[test]
+    fn parse_args_reads_all_flags() {
+        let a = parse(&[
+            "--log",
+            "/tmp/hr.log",
+            "--hidden",
+            "--autostart",
+            "--eye-sec",
+            "6",
+            "--water-sec",
+            "7",
+            "--stand-sec",
+            "8",
+            "--countdown",
+            "4",
+            "--snooze",
+            "9",
+            "--idle-sec",
+            "3600",
+            "--lang",
+            "zh",
+        ]);
+        assert_eq!(a.log_path, Some(PathBuf::from("/tmp/hr.log")));
+        assert!(a.hidden);
+        assert!(a.autostart);
+        assert_eq!(a.eye_sec, Some(6));
+        assert_eq!(a.water_sec, Some(7));
+        assert_eq!(a.stand_sec, Some(8));
+        assert_eq!(a.countdown, Some(4));
+        assert_eq!(a.snooze, Some(9));
+        assert_eq!(a.idle_sec, Some(3600));
+        assert_eq!(a.lang, Some(Language::Zh));
+    }
+
+    #[test]
+    fn parse_args_ignores_invalid_numbers_and_missing_values() {
+        let a = parse(&["--eye-sec", "abc", "--countdown", "-5", "--water-sec"]);
+        assert!(a.eye_sec.is_none());
+        assert!(a.countdown.is_none());
+        assert!(a.water_sec.is_none());
+    }
+
+    #[test]
+    fn parse_args_lang_is_case_insensitive_with_aliases() {
+        assert_eq!(parse(&["--lang", "EN"]).lang, Some(Language::En));
+        assert_eq!(parse(&["--lang", "zh-CN"]).lang, Some(Language::Zh));
+        assert_eq!(parse(&["--lang", "en-us"]).lang, Some(Language::En));
+        assert_eq!(parse(&["--lang", "auto"]).lang, Some(Language::Auto));
+        assert_eq!(parse(&["--lang", "fr"]).lang, None);
+    }
+
+    #[test]
+    fn parse_args_ignores_unknown_flags() {
+        let a = parse(&["--unknown", "--hidden"]);
+        assert!(a.hidden);
+        assert!(a.eye_sec.is_none());
+    }
+
+    // ---- AppState 计时状态机 ----
+
+    #[test]
+    fn new_schedules_all_kinds_from_config() {
+        let s = AppState::new(Config::default());
+        assert!(s.popup.is_none());
+        assert!(!s.idle_paused);
+        assert!(!s.main_open);
+        assert!(!s.popup_open());
+
+        let now = Instant::now();
+        for k in ALL_KINDS {
+            let due_in = s.next_due[k.index()].saturating_duration_since(now);
+            let interval = Duration::from_secs(k.interval_secs(&s.config));
+            // 允许 1 秒误差（构造到断言之间的耗时）
+            assert!(due_in <= interval && due_in + Duration::from_secs(1) >= interval);
+        }
+    }
+
+    #[test]
+    fn open_popup_does_not_touch_next_due() {
+        let mut s = AppState::new(Config::default());
+        let before = s.next_due;
+        s.open_popup(Kind::Eye);
+        assert_eq!(s.popup, Some(Kind::Eye));
+        assert!(s.popup_open());
+        assert!(s.popup_since.is_some());
+        assert_eq!(s.next_due, before);
+    }
+
+    #[test]
+    fn close_popup_defers_other_kinds_by_open_duration() {
+        let mut s = AppState::new(Config::default());
+        let before = s.next_due;
+        s.open_popup(Kind::Water);
+        std::thread::sleep(Duration::from_millis(20));
+        let elapsed = s.close_popup(Kind::Water);
+
+        assert!(elapsed >= Duration::from_millis(10));
+        assert!(!s.popup_open());
+        assert!(s.popup_since.is_none());
+        // 本档由调用方按关闭原因设置，close_popup 不动它
+        assert_eq!(s.next_due[Kind::Water.index()], before[Kind::Water.index()]);
+        // 其它两档顺延卡片打开时长
+        assert_eq!(
+            s.next_due[Kind::Eye.index()],
+            before[Kind::Eye.index()] + elapsed
+        );
+        assert_eq!(
+            s.next_due[Kind::Stand.index()],
+            before[Kind::Stand.index()] + elapsed
+        );
+    }
+
+    #[test]
+    fn reschedule_all_resets_every_kind_and_reanchors_pause() {
+        let mut s = AppState::new(Config::default());
+        s.next_due = [Instant::now(); 3]; // 模拟三类都已到期
+        s.open_popup(Kind::Stand);
+        let old_since = s.popup_since.unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+
+        s.reschedule_all();
+        let now = Instant::now();
+        for k in ALL_KINDS {
+            assert!(s.next_due[k.index()] > now, "{} 应重排到未来", k.key());
+        }
+        // 卡片开着时暂停起点挪到最近一次重置
+        assert!(s.popup_since.unwrap() >= old_since);
+    }
+
+    #[test]
+    fn apply_config_replaces_config_and_reschedules() {
+        let mut s = AppState::new(Config::default());
+        let cfg = Config {
+            eye_interval_min: 1,
+            ..Config::default()
+        };
+        s.apply_config(cfg);
+
+        assert_eq!(s.config.eye_interval_min, 1);
+        let now = Instant::now();
+        let remaining = s.next_due[Kind::Eye.index()].saturating_duration_since(now);
+        assert!(remaining <= Duration::from_secs(60));
+        assert!(remaining >= Duration::from_secs(50));
+    }
+
+    #[test]
+    fn set_language_clears_dev_override_without_rescheduling() {
+        let mut s = AppState::new(Config::default());
+        s.config.dev_lang = Some(Language::Zh);
+        let before = s.next_due;
+
+        let resolved = s.set_language(Language::En);
+
+        assert_eq!(resolved, Lang::En);
+        assert_eq!(s.config.language, Language::En);
+        assert!(s.config.dev_lang.is_none());
+        assert_eq!(s.next_due, before);
+    }
+
+    #[test]
+    fn due_kind_returns_first_due_enabled_kind_in_order() {
+        let mut s = AppState::new(Config::default());
+        s.next_due = [Instant::now(); 3]; // 三类全部到期
+
+        // 顺序固定为 Eye → Water → Stand
+        assert_eq!(s.due_kind(Instant::now()), Some(Kind::Eye));
+
+        s.config.eye_enabled = false;
+        assert_eq!(s.due_kind(Instant::now()), Some(Kind::Water));
+
+        s.config.water_enabled = false;
+        s.config.stand_enabled = false;
+        assert_eq!(s.due_kind(Instant::now()), None);
+    }
+
+    #[test]
+    fn due_kind_is_none_when_not_due_or_popup_open() {
+        let mut s = AppState::new(Config::default());
+        assert_eq!(s.due_kind(Instant::now()), None, "尚未到期不应触发");
+
+        s.next_due = [Instant::now(); 3];
+        s.open_popup(Kind::Eye);
+        assert_eq!(
+            s.due_kind(Instant::now()),
+            None,
+            "卡片开着期间倒计时暂停，不应再判定到期"
+        );
+    }
 }

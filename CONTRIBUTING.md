@@ -24,6 +24,7 @@ cargo run --release -- --eye-sec 6 --countdown 4 --idle-sec 3600 --log .\health-
 ```
 
 - 调试参数：`--hidden`、`--autostart`、`--lang zh|en|auto`、`--log <文件>`、`--eye-sec`、`--water-sec`、`--stand-sec`、`--countdown`、`--snooze`、`--idle-sec`（解析见 `app/src/main.rs::parse_args`）
+- 本地门禁：仓库提供 `.githooks/pre-push`，push 前自动依次执行 fmt、clippy、单元测试与 `cargo build --release --locked`；首次克隆后执行一次 `git config core.hooksPath .githooks` 启用（非 Windows 平台再执行 `chmod +x .githooks/pre-push`）；紧急可 `git push --no-verify` 跳过，也可用 `git hook run pre-push` 手动触发
 - 改图标（`app/assets/brand/icon.svg`）后在 `tools/icon-gen` 执行 `cargo run --release`，并提交重新生成的 `app.ico`、`app.icns`、`tray-*.rgba`、`app/docs/app-icon.png`
 
 ## 分支与提交
@@ -34,8 +35,11 @@ cargo run --release -- --eye-sec 6 --countdown 4 --idle-sec 3600 --log .\health-
 
 ## 检查与测试要求
 
-- 无自动化测试：仓库没有 `#[test]` / `tests/`，CI 不运行测试，只在 PR、push `main`、`v*` tag 与手动 `workflow_dispatch` 上执行 `windows-x64` 与 `macos-universal` 两个构建 job
-- 合并前 CI 的 `Build & Release` 必须通过（`release` job 仅在 tag 上运行）
+- 单元测试：`cd app && cargo test --locked`，测试位于各模块的 `#[cfg(test)] mod tests`（配置与 CLI 解析、i18n 文案、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定）；无 GUI 自动化测试
+- 静态检查：`cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`（警告视为失败）
+- 本地门禁：`.githooks/pre-push` 在 push 前依次执行上述检查与 `cargo build --release --locked`，任一步失败即阻止 push（启用方式见「本地构建与运行」）
+- CI 触发：PR、push `main`、`v*` tag 与手动 `workflow_dispatch` 都先执行 `verify` job（fmt / clippy / test）；`windows-x64` 与 `macos-universal` 构建只在 `pull_request`、`v*` tag、`workflow_dispatch` 上执行（`push main` 只跑 verify，避免同一 commit 在推 main + tag 时重复构建、争抢 macOS runner）；合并前 `Build & Release` 必须通过（`release` job 仅在 tag 上运行）
+- macOS 可编译性只能由 CI 的 `macos-universal` job 验证：Windows 本机无法编译 macOS 目标（`gpui_platform_apple` 需要 macOS 工具链）
 - 涉及界面或调度的改动，按需手工验证并在 PR 中写明结果：
   1. `cargo build --release --locked` 通过
   2. 用 `--eye-sec` / `--water-sec` / `--stand-sec` 缩短间隔触发对应卡片，确认主页面倒计时、「提醒中… / 暂停中」与卡片按钮正常

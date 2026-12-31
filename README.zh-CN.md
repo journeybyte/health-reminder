@@ -65,7 +65,7 @@ xattr -dr com.apple.quarantine /Applications/HealthReminder.app
 
   想要通用的 `.app`（两种架构合并 + 图标 + Info.plist）就照 `.github/workflows/build-release.yml` 里 `macos-universal` job 的脚本走一遍即可
 
-**测试**：项目暂无自动化测试，改动请用下面的调试参数手工验证（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)）。常用命令行参数（调试覆盖值只在本进程生效，不写回配置）：
+**测试**：在 `app/` 下执行 `cargo test` 运行单元测试（配置范围、CLI 解析、i18n、计时状态机）；界面行为请用下面的调试参数手工验证（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)）。常用命令行参数（调试覆盖值只在本进程生效，不写回配置）：
 
 | 参数 | 说明 |
 | --- | --- |

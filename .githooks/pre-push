@@ -1,0 +1,30 @@
+#!/bin/sh
+# pre-push 本地门禁：push 前自动跑「格式 → clippy → 单元测试 → release 构建」，
+# 任一步失败即阻止推送（急着跳过可用 git push --no-verify）。
+# 启用方式：git config core.hooksPath .githooks
+# 也可以在仓库根目录手动执行：sh .githooks/pre-push
+set -eu
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+fail() {
+    echo ""
+    echo "✗ pre-push 校验失败：$1"
+    echo "  修复后重新 push；确认要跳过可执行 git push --no-verify"
+    exit 1
+}
+
+echo "==> [1/4] cargo fmt --check（app）"
+(cd app && cargo fmt --all -- --check) || fail "代码格式不符合 rustfmt，在 app 目录执行 cargo fmt 修复"
+
+echo "==> [2/4] cargo clippy（app，警告视为错误）"
+(cd app && cargo clippy --locked --all-targets -- -D warnings) || fail "clippy 有警告/错误，按输出修复"
+
+echo "==> [3/4] cargo test（app）"
+(cd app && cargo test --locked) || fail "单元测试未通过，按输出修复"
+
+echo "==> [4/4] cargo build --release --locked（app，与 CI 同款构建）"
+(cd app && cargo build --release --locked) || fail "release 构建失败（与 CI windows-x64 相同的命令）"
+
+echo "✓ pre-push 校验全部通过"

@@ -24,6 +24,7 @@
 | `idle_reset_min` | `IdleReset` | 1 | 30 | 3 |
 
 - 定义位置：`app/src/config.rs::Config::sanitized()` 与 `app/src/main_window.rs::NumField::range()`（后者注释注明与前者保持一致）
+- 两份范围的一致性由单元测试 `main_window::tests::num_field_ranges_match_config_sanitized` 守护（`cargo test`）：只改一处、另一处没改时测试失败
 - `README.md` / `README.zh-CN.md` 的 Configuration 表记录同一组范围，改范围时一并更新
 - 布尔开关（`eye_enabled` / `water_enabled` / `stand_enabled`）只由 serde 按 bool 解析，无额外校验
 - CLI 覆盖值不做上限校验（仅 `.max(1)`），只影响当前进程，不写回配置
@@ -38,7 +39,7 @@
 
 ## 检查清单
 
-- [ ] 改任何数值范围：`Config::sanitized`、`NumField::range`、中英文 README 配置表同步
+- [ ] 改任何数值范围：`Config::sanitized`、`NumField::range`、中英文 README 配置表同步（`cargo test` 会校验前两处一致）
 - [ ] 新增配置字段：`Config` 结构体 + `Default` + `sanitized`（数值型）+ `NumField`（需要可编辑时）
 - [ ] 新增 CLI 调试参数：`Args` / `parse_args` / `Config.dev_*`（`#[serde(skip)]`）/ 对应 `Config` 取值辅助方法
 - [ ] 输入框改动：保持「只接受数字、最多 3 位、确认时 clamp、Esc 不保存」

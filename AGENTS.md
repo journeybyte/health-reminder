@@ -71,6 +71,11 @@
 cd app
 cargo build --release --locked
 
+# 本地校验（与 CI verify job / .githooks/pre-push 同款）
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+
 # 调试运行：覆盖值只在本进程生效、不写回配置
 cargo run --release -- --eye-sec 6 --countdown 4 --idle-sec 3600
 
@@ -85,7 +90,10 @@ cargo run --release
 
 ## 测试方式
 
-- 无自动化测试：没有 `#[test]` / `#[cfg(test)]`、没有 `tests/` 目录；CI 只构建与打包，不运行测试
+- 单元测试：`cd app && cargo test --locked`，测试写在对应模块的 `#[cfg(test)] mod tests`（配置范围与默认值、CLI 参数解析、i18n 文案、`NumField::range` 与 `Config::sanitized` 的范围一致性、`AppState` 计时状态机与到期判定）；无 GUI 自动化测试
+- 本地门禁：`.githooks/pre-push` 在 `git push` 前依次跑 fmt → clippy（`-D warnings`）→ `cargo test` → `cargo build --release --locked`，任一步失败即阻止推送；用 `git config core.hooksPath .githooks` 启用（非 Windows 检出需 `chmod +x .githooks/pre-push`），紧急可 `git push --no-verify` 跳过，也可 `git hook run pre-push` 手动触发
+- CI：`verify` job（windows-latest，所有事件都跑）先跑 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`；`windows-x64` / `macos-universal` 在 `needs: verify` 之后执行，且只在 `pull_request`、`v*` tag、`workflow_dispatch` 上跑（`push main` 只跑 verify，避免推 main + tag 时同一 commit 重复构建、争抢 macOS runner）；workflow 级 `concurrency` 按 ref 分组，同一 ref 的新 run 会取消旧 run；本地与 CI 校验命令变更时两边同步
+- 平台差异限制：Windows 本机无法编译 macOS 目标（`gpui_platform_apple` 需要 macOS 工具链编译着色器），macOS 可编译性只能由 CI 的 `macos-universal` job 验证
 - 手工验证：用调试参数把提醒缩短到秒级，观察主页面倒计时与卡片，并核对日志（默认 `%TEMP%\health-reminder.log`）：`interval_elapsed`、`popup_opened`、`popup_closed reason=done|snooze|countdown_finished`、`timers_reset`、`idle_paused` / `idle_resumed`、`settings_saved`、`language_set`、`config_parse_error`
 - 历史验证记录与已知限制见 `app/README.md`；新增增强项按 `docs/ROADMAP.md` 对应条目的「验收」逐项手工验证
 
@@ -97,5 +105,5 @@ cargo run --release
 - 数值范围在 `app/src/config.rs::Config::sanitized` 与 `app/src/main_window.rs::NumField::range` 各有一份定义，改范围必须同步（见 `docs/VALIDATION.md`）
 - `AppState` 用 `Rc<RefCell<_>>` 只在 UI 线程共享；调度器、卡片、主页面都通过 `AppState` 方法改计时（卡片打开期间倒计时暂停的语义见 `docs/ARCHITECTURE.md`）
 - 安全边界：无网络请求、不上传用户数据；开机自启只写当前用户项（Windows `HKCU\...\Run` / macOS `~/Library/LaunchAgents`，无需管理员）；macOS 签名与公证凭据只从 GitHub Secrets 读取，不入库
-- 分支与提交：主分支 `main`；提交信息沿用历史风格（英文、Conventional Commits 前缀，如 `feat(i18n):` / `fix(build):` / `docs:` / `chore:`）；PR 会触发 CI 的 `windows-x64`、`macos-universal` 构建，合并前必须通过
+- 分支与提交：主分支 `main`；提交信息沿用历史风格（英文、Conventional Commits 前缀，如 `feat(i18n):` / `fix(build):` / `docs:` / `chore:`）；PR 会触发 CI 的 `verify`、`windows-x64`、`macos-universal`，合并前必须通过
 - 发布：版本号取自 `app/Cargo.toml`；推送 `v*` tag 触发 CI 创建 GitHub Release，发布前同步 `CHANGELOG.md`

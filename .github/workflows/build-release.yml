@@ -10,11 +10,57 @@ on:
 permissions:
   contents: write
 
+# 同一个 ref 的多次触发只保留最新一次（例如连续向 main 推送时自动取消旧 run）。
+# 按 ref 分组而不是 commit sha：同时推 main 与 v* tag 是两个不同的 ref，互不取消，
+# 且 push main 只跑 verify（不占 macOS runner），不会出现同一 commit 两个 macos job 抢 runner 的情况。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # -------------------------------------------------------------------------
+  # 验证：格式检查、clippy（警告即错误）、单元测试。
+  # 排在两个平台的构建之前并让构建 job 依赖它：验证不通过就不进入构建，快速失败。
+  # 与本地 .githooks/pre-push 使用同一组命令（pre-push 末尾多一步 release 构建）。
+  # -------------------------------------------------------------------------
+  verify:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable, MSVC, rustfmt + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: verify
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings as errors)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked
+
   # -------------------------------------------------------------------------
   # Windows x64：产出单个免安装 exe（Release 资产直接就是 exe，不再套 zip）
   # -------------------------------------------------------------------------
   windows-x64:
+    needs: verify
+    # push 事件只有 v* tag 才做双平台构建；push main 只跑 verify。
+    # 避免同时推 main + tag 时对同一 commit 重复构建两次（macOS runner 并发有限，后到的 job 只能排队/被取消）。
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     defaults:
       run:
@@ -53,6 +99,9 @@ jobs:
   # - 没配置 → ad-hoc 签名，本机可用；下载到别的 Mac 首次打开需右键 → 打开（或 xattr -dr com.apple.quarantine）
   # -------------------------------------------------------------------------
   macos-universal:
+    needs: verify
+    # 同 windows-x64：push main 不跑双平台构建，只在 tag / PR / 手动触发时构建
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     defaults:
       run:

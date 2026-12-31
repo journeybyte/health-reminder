@@ -62,7 +62,7 @@ Build from source:
 
   To get the universal `.app` (both architectures merged, icon + Info.plist) just follow the `macos-universal` job script in `.github/workflows/build-release.yml`
 
-Tests: no automated test suite yet — verify changes with the CLI debug flags below (e.g. `--eye-sec 6 --countdown 4`); see [CONTRIBUTING.md](CONTRIBUTING.md) for the manual verification checklist.
+Tests: `cargo test` in `app/` runs the unit tests (config ranges, CLI parsing, i18n, timer state machine); GUI behaviour is verified manually with the CLI debug flags below (e.g. `--eye-sec 6 --countdown 4`) — see [CONTRIBUTING.md](CONTRIBUTING.md) for the checklist.
 
 Useful CLI flags (debug overrides apply to this process only and are not saved):
 

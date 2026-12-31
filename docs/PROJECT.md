@@ -33,7 +33,8 @@ health-reminder/
 │  └─ README.md              # 应用运行、日志节点、已验证项与已知限制（中文）
 ├─ tools/icon-gen/           # 图标生成器 crate：读取 app/assets/brand/icon.svg，写出上述品牌产物 + app/docs/app-icon.png
 ├─ docs/                     # ROADMAP.md + 本套开发文档（PROJECT / ARCHITECTURE / COMPONENT / VALIDATION）
-├─ .github/workflows/build-release.yml   # CI：Windows x64、macOS 通用 .app、tag 发布
+├─ .githooks/pre-push        # 本地 push 前门禁：fmt / clippy / cargo test / release 构建
+├─ .github/workflows/build-release.yml   # CI：verify（fmt / clippy / test）、Windows x64、macOS 通用 .app、tag 发布
 ├─ AGENTS.md                 # AI 代理与开发者入口（行为准则 + 导航 + 命令 + 注意事项）
 ├─ CONTRIBUTING.md / SECURITY.md / CHANGELOG.md
 ├─ README.md（英文，默认）/ README.zh-CN.md（简体中文）
@@ -60,6 +61,7 @@ health-reminder/
 ## 构建与发布
 
 - CI 触发：`push` 到 `main`、`v*` tag、`pull_request`、`workflow_dispatch`（`.github/workflows/build-release.yml`）
+- `verify`（windows-latest，所有触发事件都跑）：`cargo fmt --all -- --check` → `cargo clippy --locked --all-targets -- -D warnings` → `cargo test --locked`（`app` 模块内 `#[cfg(test)]` 单元测试：配置范围与默认值、CLI 解析、i18n、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定）；`windows-x64`、`macos-universal` 都 `needs: verify`，且只在 `pull_request`、`v*` tag、`workflow_dispatch` 上执行（`push main` 只跑 verify，避免同一 commit 同推 main + tag 时重复构建、争抢 macOS runner）；workflow 级 `concurrency` 按 ref 分组，同一 ref 的新 run 取消旧 run；本地同款门禁见 `.githooks/pre-push`
 - `windows-x64`（windows-latest）：`cargo build --release --locked` → 产出 `health-reminder.exe`（图标、产品名、版权等版本资源由 `app/build.rs` 经 `winresource` 嵌入）
 - `macos-universal`（macos-latest）：分别构建 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`lipo` 合并为通用二进制并组装 `HealthReminder.app`（`LSUIElement=true` 只驻留菜单栏，`LSMinimumSystemVersion` 10.15）；配置 Apple Developer secrets 时走 Developer ID 签名 + notarytool 公证 + staple（.app 与 .dmg 都做），未配置则 ad-hoc 签名；最后用 `hdiutil` 打成 DMG 安装镜像（内含 Applications 快捷方式）
 - `release`（ubuntu-latest，仅 `v*` tag）：把两个平台的产物重命名为带版本号的文件名（`health-reminder-<tag>-windows-x64.exe`、`health-reminder-<tag>-macos-universal.dmg`），生成 `SHA256SUMS.txt`；Release 说明 = `CHANGELOG.md` 当前版本段落 + 下载表 + 平台注意事项，由 `softprops/action-gh-release@v2` 发布

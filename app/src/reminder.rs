@@ -44,8 +44,12 @@ impl Kind {
     pub fn interval_secs(self, cfg: &Config) -> u64 {
         match self {
             Kind::Eye => cfg.dev_eye_sec.unwrap_or(cfg.eye_interval_min as u64 * 60),
-            Kind::Water => cfg.dev_water_sec.unwrap_or(cfg.water_interval_min as u64 * 60),
-            Kind::Stand => cfg.dev_stand_sec.unwrap_or(cfg.stand_interval_min as u64 * 60),
+            Kind::Water => cfg
+                .dev_water_sec
+                .unwrap_or(cfg.water_interval_min as u64 * 60),
+            Kind::Stand => cfg
+                .dev_stand_sec
+                .unwrap_or(cfg.stand_interval_min as u64 * 60),
         }
     }
 
@@ -144,5 +148,55 @@ impl Kind {
             Kind::Water => "icons/droplet.svg",
             Kind::Stand => "icons/stand.svg",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_matches_position_in_all_kinds() {
+        for (i, k) in ALL_KINDS.into_iter().enumerate() {
+            assert_eq!(k.index(), i, "{} 的 index 与 ALL_KINDS 顺序不一致", k.key());
+        }
+    }
+
+    #[test]
+    fn keys_are_unique_and_stable() {
+        assert_eq!(ALL_KINDS.map(|k| k.key()), ["eye", "water", "stand"]);
+    }
+
+    #[test]
+    fn only_eye_has_countdown() {
+        assert!(Kind::Eye.is_countdown());
+        assert!(!Kind::Water.is_countdown());
+        assert!(!Kind::Stand.is_countdown());
+    }
+
+    #[test]
+    fn enabled_follows_config_flags() {
+        let cfg = Config {
+            eye_enabled: false,
+            ..Config::default()
+        };
+        assert!(!Kind::Eye.enabled(&cfg));
+        assert!(Kind::Water.enabled(&cfg));
+        assert!(Kind::Stand.enabled(&cfg));
+    }
+
+    #[test]
+    fn interval_prefers_dev_override() {
+        let mut cfg = Config::default();
+        assert_eq!(Kind::Eye.interval_secs(&cfg), 20 * 60);
+        assert_eq!(Kind::Water.interval_secs(&cfg), 60 * 60);
+        assert_eq!(Kind::Stand.interval_secs(&cfg), 60 * 60);
+
+        cfg.dev_eye_sec = Some(6);
+        cfg.dev_water_sec = Some(7);
+        cfg.dev_stand_sec = Some(8);
+        assert_eq!(Kind::Eye.interval_secs(&cfg), 6);
+        assert_eq!(Kind::Water.interval_secs(&cfg), 7);
+        assert_eq!(Kind::Stand.interval_secs(&cfg), 8);
     }
 }

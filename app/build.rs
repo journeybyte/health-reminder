@@ -22,7 +22,10 @@ fn main() {
             res.set("ProductName", "Health Reminder");
             res.set("FileDescription", "Health Reminder");
             res.set("OriginalFilename", "health-reminder.exe");
-            res.set("LegalCopyright", "Copyright (c) 2026 journeybyte · MIT License");
+            res.set(
+                "LegalCopyright",
+                "Copyright (c) 2026 journeybyte · MIT License",
+            );
             if let Err(err) = res.compile() {
                 // 图标只是锦上添花：没有 rc.exe 之类的情况不让整个构建失败
                 println!("cargo:warning=嵌入 exe 图标失败（不影响运行）: {err}");

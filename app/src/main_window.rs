@@ -192,7 +192,8 @@ impl MainView {
 
     fn step(&mut self, field: NumField, dir: i32, cx: &mut Context<Self>) {
         let (min, max) = field.range();
-        let v = (self.value_of(field) as i32 + dir * field.step() as i32).clamp(min as i32, max as i32) as u32;
+        let v = (self.value_of(field) as i32 + dir * field.step() as i32)
+            .clamp(min as i32, max as i32) as u32;
         self.set_value(field, v);
         self.commit(cx, &format!("{}={}", field.key(), v));
     }
@@ -231,11 +232,13 @@ impl MainView {
             None if key.len() == 1 => Some(key.to_string()),
             None => None,
         };
-        if let Some(ch) = typed {
-            if ch.len() == 1 && ch.as_bytes()[0].is_ascii_digit() && self.edit_buffer.len() < 3 {
-                self.edit_buffer.push_str(&ch);
-                cx.notify();
-            }
+        if let Some(ch) = typed
+            && ch.len() == 1
+            && ch.as_bytes()[0].is_ascii_digit()
+            && self.edit_buffer.len() < 3
+        {
+            self.edit_buffer.push_str(&ch);
+            cx.notify();
         }
     }
 
@@ -336,7 +339,9 @@ impl MainView {
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| handler(this, window, cx)))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| handler(this, window, cx)),
+            )
             .child(label);
         match style {
             BtnStyle::Primary => base
@@ -375,16 +380,14 @@ impl MainView {
         } else {
             base.justify_start()
         };
-        base.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.toggle(action, cx)
-        }))
-        .child(
-            div()
-                .size(px(16.0))
-                .rounded_full()
-                .bg(rgb(0xFFFFFF))
-                .mx(px(3.0)),
-        )
+        base.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| this.toggle(action, cx)))
+            .child(
+                div()
+                    .size(px(16.0))
+                    .rounded_full()
+                    .bg(rgb(0xFFFFFF))
+                    .mx(px(3.0)),
+            )
     }
 
     /// 语言分段开关里的一项（`自动 / 中文 / English`）
@@ -449,9 +452,9 @@ impl MainView {
             .text_color(rgb(0x334155))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xCBD5E1)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.step(field, dir, cx)
-            }))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _window, cx| this.step(field, dir, cx)),
+            )
             .child(symbol)
     }
 
@@ -906,4 +909,71 @@ impl Render for MainView {
 
 fn cfg_path_text() -> String {
     Config::config_path().display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `NumField::range()` 必须与 `Config::sanitized()` 的夹取范围逐项一致（docs/VALIDATION.md）。
+    /// 任一处改了范围另一处没改，这个测试就会失败。
+    #[test]
+    fn num_field_ranges_match_config_sanitized() {
+        let low = Config {
+            eye_interval_min: 0,
+            eye_countdown_sec: 0,
+            water_interval_min: 0,
+            stand_interval_min: 0,
+            snooze_min: 0,
+            idle_reset_min: 0,
+            ..Config::default()
+        }
+        .sanitized();
+        let high = Config {
+            eye_interval_min: u32::MAX,
+            eye_countdown_sec: u32::MAX,
+            water_interval_min: u32::MAX,
+            stand_interval_min: u32::MAX,
+            snooze_min: u32::MAX,
+            idle_reset_min: u32::MAX,
+            ..Config::default()
+        }
+        .sanitized();
+
+        let config_low = [
+            low.eye_interval_min,
+            low.eye_countdown_sec,
+            low.water_interval_min,
+            low.stand_interval_min,
+            low.snooze_min,
+            low.idle_reset_min,
+        ];
+        let config_high = [
+            high.eye_interval_min,
+            high.eye_countdown_sec,
+            high.water_interval_min,
+            high.stand_interval_min,
+            high.snooze_min,
+            high.idle_reset_min,
+        ];
+        let fields = [
+            NumField::EyeInterval,
+            NumField::EyeCountdown,
+            NumField::WaterInterval,
+            NumField::StandInterval,
+            NumField::Snooze,
+            NumField::IdleReset,
+        ];
+
+        assert_eq!(fields.len(), NUM_FIELDS);
+        for (i, field) in fields.into_iter().enumerate() {
+            assert_eq!(field.index(), i);
+            assert_eq!(
+                field.range(),
+                (config_low[i], config_high[i]),
+                "{} 的范围与 Config::sanitized 不一致",
+                field.key()
+            );
+        }
+    }
 }

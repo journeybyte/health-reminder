@@ -128,7 +128,7 @@ pub struct Texts {
 impl Texts {
     /// “推迟 N 分钟” / “Snooze N min”
     pub fn snooze_button(&self, minutes: u32) -> String {
-        format!("{}{} {}", self.snooze_prefix, minutes, self.snooze_suffix)
+        format!("{}{}{}", self.snooze_prefix, minutes, self.snooze_suffix)
     }
 }
 
@@ -241,3 +241,45 @@ pub static EN: Texts = Texts {
     tray_test_stand: "Test: stand up",
     tray_quit: "Quit",
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_key_matches_serde_representation() {
+        for (lang, key) in [
+            (Language::Auto, "auto"),
+            (Language::Zh, "zh"),
+            (Language::En, "en"),
+        ] {
+            assert_eq!(lang.key(), key);
+            assert_eq!(serde_json::to_string(&lang).unwrap(), format!("\"{key}\""));
+            assert_eq!(
+                serde_json::from_str::<Language>(&format!("\"{key}\"")).unwrap(),
+                lang
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_languages_resolve_without_system_lookup() {
+        assert_eq!(Language::Zh.resolve(), Lang::Zh);
+        assert_eq!(Language::En.resolve(), Lang::En);
+    }
+
+    #[test]
+    fn snooze_button_uses_language_prefix_and_suffix() {
+        assert_eq!(ZH.snooze_button(5), "推迟 5 分钟");
+        assert_eq!(EN.snooze_button(5), "Snooze 5 min");
+    }
+
+    #[test]
+    fn lang_selects_matching_texts_table() {
+        assert_eq!(Lang::Zh.key(), "zh");
+        assert_eq!(Lang::En.key(), "en");
+        assert_eq!(Lang::Zh.t().app_title, ZH.app_title);
+        assert_eq!(Lang::En.t().app_title, EN.app_title);
+        assert_ne!(ZH.app_title, EN.app_title);
+    }
+}

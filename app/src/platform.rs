@@ -28,6 +28,7 @@ pub fn acquire_single_instance() -> Option<InstanceLock> {
         match OpenOptions::new()
             .write(true)
             .create(true)
+            .truncate(false) // 锁文件内容无关紧要，只借独占打开做单实例标记
             .share_mode(0) // 独占：第二个实例打不开就直接退出
             .open(&path)
         {
@@ -42,6 +43,7 @@ pub fn acquire_single_instance() -> Option<InstanceLock> {
         let file = OpenOptions::new()
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .ok()?;
         match file.try_lock() {
@@ -57,7 +59,6 @@ pub fn acquire_single_instance() -> Option<InstanceLock> {
 
 #[cfg(windows)]
 mod windows_impl {
-    use windows::core::w;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
@@ -68,9 +69,9 @@ mod windows_impl {
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
         SetWindowPos, ShowWindow, SwitchToThisWindow, WS_CAPTION, WS_THICKFRAME,
     };
+    use windows::core::w;
 
-    const RUN_KEY: windows::core::PCWSTR =
-        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     const AUTOSTART_VALUE_NAME: windows::core::PCWSTR = w!("HealthReminder");
 
     /// 用户距离最后一次键鼠输入的空闲秒数（GetLastInputInfo）。
@@ -103,8 +104,14 @@ mod windows_impl {
                 return false;
             }
             let mut size: u32 = 0;
-            let res =
-                RegQueryValueExW(hkey, AUTOSTART_VALUE_NAME, None, None, None, Some(&mut size));
+            let res = RegQueryValueExW(
+                hkey,
+                AUTOSTART_VALUE_NAME,
+                None,
+                None,
+                None,
+                Some(&mut size),
+            );
             let ok = res.is_ok() && size > 0;
             let _ = RegCloseKey(hkey);
             ok
@@ -260,7 +267,11 @@ mod macos_impl {
         const ANY_INPUT_EVENT: u32 = 0xFFFF_FFFF;
         unsafe {
             let secs = CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT_EVENT);
-            if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 }
+            if secs.is_finite() && secs > 0.0 {
+                secs as u64
+            } else {
+                0
+            }
         }
     }
 

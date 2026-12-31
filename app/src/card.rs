@@ -147,16 +147,16 @@ impl Render for ReminderCard {
                             {
                                 window.paint_path(path, rgb(0xE2E8F0)); // 灰色轨道
                             }
-                            if frac > 0.0 {
-                                if let Some(path) = arc_path(
+                            if frac > 0.0
+                                && let Some(path) = arc_path(
                                     center,
                                     radius,
                                     0.0,
                                     std::f32::consts::TAU * frac,
                                     px(6.0),
-                                ) {
-                                    window.paint_path(path, accent); // 主色进度
-                                }
+                                )
+                            {
+                                window.paint_path(path, accent); // 主色进度
                             }
                         },
                     )
@@ -316,7 +316,9 @@ fn arc_path(
     if sweep <= 0.0 {
         return None;
     }
-    let segments = ((sweep.abs() / std::f32::consts::TAU) * 96.0).ceil().max(2.0) as usize;
+    let segments = ((sweep.abs() / std::f32::consts::TAU) * 96.0)
+        .ceil()
+        .max(2.0) as usize;
     let mut builder = PathBuilder::stroke(width);
     let point_at = |angle: f32| -> Point<Pixels> {
         point(
