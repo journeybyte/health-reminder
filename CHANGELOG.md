@@ -6,6 +6,14 @@
 
 暂无。
 
+## [0.1.4] - 2026-12-31
+
+### Fixed
+
+- macOS 隐藏到菜单栏后打不开主页面：菜单栏图标改为与 Windows 一致的左键单击直接展开（右键仍弹菜单，含 Control+单击）；重新打开主窗口时先激活 app 再建窗（避免新窗口被压在其它应用后面），并注册 macOS `on_reopen`（再次从 Finder 打开）走同一条打开路径
+- macOS 改为只驻留顶部菜单栏（`with_windowing(WindowingRequest::Headless)` → Accessory 激活策略）：不显示 Dock 图标、不留应用菜单栏，与 `LSUIElement=true` 的打包意图一致
+- 主窗口状态过期（`main_open` 仍为 true 但窗口句柄已失效 / 创建失败）时，托盘点击会一直走“提到前台”分支而打不开：`open_main` 先校验窗口句柄是否仍存活，失效则复位状态后重新建窗（日志 `main_state_stale_reset`）
+
 ## [0.1.3] - 2026-12-31
 
 ### Fixed

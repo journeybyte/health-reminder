@@ -1,6 +1,6 @@
 [package]
 name = "health-reminder"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "轻量健康提醒助手：护眼 20-20-20 / 喝水 / 久坐起身（Rust + GPUI 原生桌面应用）"
 license = "MIT"
