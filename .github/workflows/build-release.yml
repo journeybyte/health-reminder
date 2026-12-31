@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   # -------------------------------------------------------------------------
-  # Windows x64：单个 exe + 说明文件
+  # Windows x64：产出单个免安装 exe（Release 资产直接就是 exe，不再套 zip）
   # -------------------------------------------------------------------------
   windows-x64:
     runs-on: windows-latest
@@ -36,26 +36,18 @@ jobs:
       - name: Build release
         run: cargo build --release --locked
 
-      - name: Package (zip)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item target/release/health-reminder.exe pkg/
-          Copy-Item ../README.md, ../README.zh-CN.md, ../LICENSE pkg/
-          Compress-Archive -Path pkg/* -DestinationPath health-reminder-windows-x64.zip -Force
-
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: health-reminder-windows-x64
-          path: app/health-reminder-windows-x64.zip
+          name: windows-x64
+          path: app/target/release/health-reminder.exe
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
-  # macOS 通用版（Apple Silicon + Intel 合并成一个 .app）
+  # macOS 通用版（Apple Silicon + Intel 合并成一个 .app，打成标准 DMG 安装镜像）
   #
   # 签名策略（商业主流做法）：
-  # - 配置了 secrets（Developer ID 证书 + 公证凭据）→ Developer ID 正式签名 + Apple 公证 + staple
+  # - 配置了 secrets（Developer ID 证书 + 公证凭据）→ Developer ID 正式签名 + Apple 公证 + staple（app 和 dmg 都做）
   #   需要：MACOS_CERT_P12（base64 的 .p12）、MACOS_CERT_PASSWORD、MACOS_SIGN_IDENTITY、
   #         MACOS_NOTARY_APPLE_ID、MACOS_NOTARY_TEAM_ID、MACOS_NOTARY_PASSWORD
   # - 没配置 → ad-hoc 签名，本机可用；下载到别的 Mac 首次打开需右键 → 打开（或 xattr -dr com.apple.quarantine）
@@ -93,13 +85,14 @@ jobs:
       - name: Build release (x86_64)
         run: cargo build --release --locked --target x86_64-apple-darwin
 
-      - name: Assemble HealthReminder.app, sign and package
+      - name: Assemble HealthReminder.app, sign and package into DMG
         shell: bash
         run: |
           set -euo pipefail
           APP="dist/HealthReminder.app"
           VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-          rm -rf dist
+          DMG="health-reminder-macos-universal.dmg"
+          rm -rf dist "$DMG"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
           # 1) lipo 把两个架构合并成一个通用二进制
@@ -128,12 +121,13 @@ jobs:
             <key>LSMinimumSystemVersion</key><string>10.15</string>
             <key>LSUIElement</key><true/>
             <key>NSHighResolutionCapable</key><true/>
+            <key>NSHumanReadableCopyright</key><string>Copyright © 2026 journeybyte · MIT License</string>
             <key>NSPrincipalClass</key><string>NSApplication</string>
           </dict>
           </plist>
           PLIST
 
-          # 3) 签名 + 打包
+          # 3) 签名 .app
           if [[ -n "${MACOS_CERT_P12:-}" && -n "${MACOS_CERT_PASSWORD:-}" && -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
             echo "==> 使用 Developer ID 正式签名 + Apple 公证"
             KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
@@ -147,32 +141,52 @@ jobs:
             security list-keychain -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
             codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
             codesign --verify --deep --strict --verbose=2 "$APP"
-            ditto -c -k --keepParent "$APP" health-reminder-macos-universal.zip
-            xcrun notarytool submit health-reminder-macos-universal.zip \
+            # 先以 zip 提交公证，staple 到 .app 上（离线也能通过 Gatekeeper）
+            ditto -c -k --keepParent "$APP" notarize-app.zip
+            xcrun notarytool submit notarize-app.zip \
               --apple-id "$MACOS_NOTARY_APPLE_ID" \
               --team-id "$MACOS_NOTARY_TEAM_ID" \
               --password "$MACOS_NOTARY_PASSWORD" \
               --wait
+            rm -f notarize-app.zip
             xcrun stapler staple "$APP"
-            rm -f health-reminder-macos-universal.zip
           else
             echo "==> 未配置 Apple Developer ID secrets，使用 ad-hoc 签名"
             echo "    本机日常可用；其他 Mac 首次打开需右键 → 打开"
             codesign --force --sign - "$APP"
           fi
 
-          ditto -c -k --keepParent "$APP" health-reminder-macos-universal.zip
-          ls -lh health-reminder-macos-universal.zip
+          # 4) 打成标准 DMG 安装镜像（卷里放 HealthReminder.app + Applications 快捷方式，拖进去即可安装）
+          STAGE="dist/dmg"
+          mkdir -p "$STAGE"
+          ditto "$APP" "$STAGE/HealthReminder.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Health Reminder" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+
+          # 正式签名时给 DMG 也签名 + 公证 + staple
+          if [[ -n "${MACOS_CERT_P12:-}" && -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+            codesign --force --sign "$MACOS_SIGN_IDENTITY" "$DMG"
+            xcrun notarytool submit "$DMG" \
+              --apple-id "$MACOS_NOTARY_APPLE_ID" \
+              --team-id "$MACOS_NOTARY_TEAM_ID" \
+              --password "$MACOS_NOTARY_PASSWORD" \
+              --wait
+            xcrun stapler staple "$DMG"
+          fi
+          ls -lh "$DMG"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: health-reminder-macos-universal
-          path: app/health-reminder-macos-universal.zip
+          name: macos-universal
+          path: app/health-reminder-macos-universal.dmg
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
-  # 推一个形如 v0.1.0 的 tag 时，汇总两个平台的压缩包，自动创建 GitHub Release
+  # 推一个形如 v0.1.0 的 tag 时：
+  # 1) 两个平台的产物统一命名（带版本号）并生成 SHA256SUMS.txt
+  # 2) Release 说明 = CHANGELOG.md 里当前版本的段落 + 下载表 + 平台注意事项
+  # 3) 创建 GitHub Release
   # （单独一个 job 汇总：避免两个平台并行建同一个 Release 撞车）
   # -------------------------------------------------------------------------
   release:
@@ -180,15 +194,84 @@ jobs:
     needs: [windows-x64, macos-universal]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all build artifacts
+      - name: Checkout (for CHANGELOG.md)
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: health-reminder-*
-          merge-multiple: true
           path: dist
+
+      - name: Prepare release assets and release notes
+        shell: bash
+        env:
+          MACOS_SIGNED: ${{ secrets.MACOS_CERT_P12 != '' }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"                 # 例如 v0.1.0
+          VERSION="${TAG#v}"
+          WIN="health-reminder-${TAG}-windows-x64.exe"
+          MAC="health-reminder-${TAG}-macos-universal.dmg"
+          BASE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+
+          mkdir -p out
+          cp dist/windows-x64/health-reminder.exe "out/${WIN}"
+          cp dist/macos-universal/health-reminder-macos-universal.dmg "out/${MAC}"
+          (cd out && sha256sum "${WIN}" "${MAC}" > SHA256SUMS.txt)
+
+          # 从 CHANGELOG.md 抽出当前版本的段落（`## [x.y.z]` 到下一个 `## [` 之间，去掉开头空行）
+          NOTES="$(mktemp)"
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found {
+              if (!started && $0 ~ /^[[:space:]]*$/) next
+              started = 1
+              print
+            }
+          ' CHANGELOG.md > "$NOTES"
+          if ! grep -q '[^[:space:]]' "$NOTES"; then
+            echo "_See [CHANGELOG.md](${BASE}/blob/${TAG}/CHANGELOG.md) for the changes in this release._" > "$NOTES"
+          fi
+
+          {
+            echo "## What's Changed"
+            echo
+            cat "$NOTES"
+            echo
+            echo "## Downloads"
+            echo
+            echo "| Platform | File | How to use |"
+            echo "| --- | --- | --- |"
+            echo "| Windows 10 / 11 x64 | [\`${WIN}\`](${BASE}/releases/download/${TAG}/${WIN}) | Portable single executable — download and run, no installer or extra files needed |"
+            echo "| macOS (Apple Silicon + Intel) | [\`${MAC}\`](${BASE}/releases/download/${TAG}/${MAC}) | Open the DMG, drag \`HealthReminder.app\` into Applications, then open it |"
+            echo
+            echo "SHA-256 checksums: [\`SHA256SUMS.txt\`](${BASE}/releases/download/${TAG}/SHA256SUMS.txt) · License: [MIT](${BASE}/blob/${TAG}/LICENSE)"
+            echo
+            if [ "$MACOS_SIGNED" = "true" ]; then
+              echo "**macOS code signing**: signed with Developer ID and notarized by Apple — opens with a double-click."
+            else
+              echo "**macOS code signing**: ad-hoc signed (not notarized). On first launch, right-click \`HealthReminder.app\` → **Open**, or run:"
+              echo
+              echo '```bash'
+              echo "xattr -dr com.apple.quarantine /Applications/HealthReminder.app"
+              echo '```'
+            fi
+            echo
+            echo "**Windows SmartScreen**: the executable is not code-signed yet — if Windows shows a SmartScreen prompt, click *More info → Run anyway*."
+            echo
+            echo "---"
+            echo "Built from [\`${GITHUB_SHA:0:7}\`](${BASE}/commit/${GITHUB_SHA})"
+          } > release-notes.md
+          echo "----- release-notes.md -----"
+          cat release-notes.md
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
-          generate_release_notes: true
+          name: Health Reminder ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: |
+            out/health-reminder-${{ github.ref_name }}-windows-x64.exe
+            out/health-reminder-${{ github.ref_name }}-macos-universal.dmg
+            out/SHA256SUMS.txt

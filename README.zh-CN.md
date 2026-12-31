@@ -2,7 +2,7 @@
 
 轻量健康提醒助手（Windows / macOS 桌面）：**久坐起身 · 喝水 · 护眼 20-20-20** —— Rust + GPUI 原生应用，托盘 / 菜单栏常驻、无 WebView、启动快、占用低。
 
-[English (default)](README.md) · [后续计划 / Roadmap](docs/ROADMAP.md) · [应用细节与验证记录](app/README.md)
+[English (default)](README.md) · [项目文档](docs/PROJECT.md) · [AGENTS.md](AGENTS.md) · [贡献指南](CONTRIBUTING.md) · [后续计划 / Roadmap](docs/ROADMAP.md) · [应用细节与验证记录](app/README.md)
 
 ![主页面（中文界面）](app/docs/zh-CN/main.png)
 
@@ -27,12 +27,14 @@
 
 ## 下载 / 快速开始
 
-从 [Releases](../../releases) 下载对应平台的压缩包：
+从 [Releases](../../releases) 下载对应平台的安装包（每个版本同时提供 `SHA256SUMS.txt` 校验文件）：
 
 | 平台 | 文件 | 用法 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | `health-reminder-windows-x64.zip` | 解压后直接运行 `health-reminder.exe` |
-| macOS（Apple Silicon + Intel 通用） | `health-reminder-macos-universal.zip` | 解压得到 `HealthReminder.app`，拖进「应用程序」后打开 |
+| Windows 10 / 11 x64 | `health-reminder-v*-windows-x64.exe` | 免安装单文件 exe，下载后直接运行，不需要安装器或额外文件 |
+| macOS（Apple Silicon + Intel 通用） | `health-reminder-v*-macos-universal.dmg` | 打开 DMG，把 `HealthReminder.app` 拖进「应用程序」后打开 |
+
+**Windows 提示**：exe 暂未做代码签名，若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可。
 
 **关于 macOS 签名**：按商业软件的常规做法，正式分发需要 Apple Developer Program（$99/年）的 Developer ID 证书做签名 + 公证。
 本仓库的 CI 已内置这条路径：只要在 GitHub 仓库 Secrets 里配上 `MACOS_CERT_P12`、`MACOS_CERT_PASSWORD`、`MACOS_SIGN_IDENTITY`、
@@ -63,7 +65,7 @@ xattr -dr com.apple.quarantine /Applications/HealthReminder.app
 
   想要通用的 `.app`（两种架构合并 + 图标 + Info.plist）就照 `.github/workflows/build-release.yml` 里 `macos-universal` job 的脚本走一遍即可
 
-常用命令行参数（调试覆盖值只在本进程生效，不写回配置）：
+**测试**：项目暂无自动化测试，改动请用下面的调试参数手工验证（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)）。常用命令行参数（调试覆盖值只在本进程生效，不写回配置）：
 
 | 参数 | 说明 |
 | --- | --- |
@@ -100,7 +102,7 @@ health-reminder/
 │  ├─ build.rs            # Windows：把 app.ico 编进 exe 资源
 │  └─ docs/               # 截图：默认英文；zh-CN/ 下是中文界面
 ├─ tools/icon-gen/        # 图标生成器：icon.svg → app.ico / app.icns / tray-32.rgba / tray-22.rgba / 预览图
-├─ docs/ROADMAP.md        # 后续增强计划
+├─ docs/                 # 项目文档（PROJECT / ARCHITECTURE / COMPONENT / VALIDATION）+ ROADMAP.md
 ├─ .github/workflows/     # GitHub Actions：构建 Windows exe + macOS 通用 .app，tag 时汇总发 Release
 ├─ LICENSE                # MIT
 └─ README.md（英文，默认）/ README.zh-CN.md（简体中文）

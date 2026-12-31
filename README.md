@@ -2,7 +2,7 @@
 
 A lightweight health reminder for Windows and macOS desktop: **stand up · drink water · eye rest (20-20-20)** — a native Rust + GPUI app that lives in the system tray / menu bar. No WebView, fast startup, low footprint.
 
-[简体中文](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [App details & verification notes (中文)](app/README.md)
+[简体中文](README.zh-CN.md) · [Project docs](docs/PROJECT.md) · [AGENTS.md](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [App details & verification notes (中文)](app/README.md)
 
 ![Main window](app/docs/main.png)
 
@@ -27,12 +27,14 @@ All screenshots in this README show the default English UI. Chinese UI screensho
 
 ## Download / Quick start
 
-Grab the archive for your platform from [Releases](../../releases):
+Grab the build for your platform from [Releases](../../releases) (each release also publishes `SHA256SUMS.txt`):
 
 | Platform | File | How to use |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | `health-reminder-windows-x64.zip` | Unzip and run `health-reminder.exe` |
-| macOS (Apple Silicon + Intel universal) | `health-reminder-macos-universal.zip` | Unzip, move `HealthReminder.app` to Applications, open it |
+| Windows 10 / 11 x64 | `health-reminder-v*-windows-x64.exe` | Portable single executable — download and run, no installer or extra files needed |
+| macOS (Apple Silicon + Intel universal) | `health-reminder-v*-macos-universal.dmg` | Open the DMG, drag `HealthReminder.app` into Applications, then open it |
+
+**Windows note**: the executable is not code-signed yet — if SmartScreen shows a prompt, click *More info → Run anyway*.
 
 **About macOS code signing**: as is standard for commercial distribution, a Developer ID certificate from the Apple Developer Program ($99/year) is used to sign and notarize the app. The CI workflow already supports this path: set the repository secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`, `MACOS_NOTARY_PASSWORD` and every build is signed with Developer ID, notarized with `notarytool` and stapled — users can then double-click to open. **Without those secrets** CI ad-hoc signs the app: no developer account required and the feature set is identical, but since there is no notarization, Gatekeeper will stop the first launch after downloading — right-click the app → Open → Open, or run:
 
@@ -59,6 +61,8 @@ Build from source:
   ```
 
   To get the universal `.app` (both architectures merged, icon + Info.plist) just follow the `macos-universal` job script in `.github/workflows/build-release.yml`
+
+Tests: no automated test suite yet — verify changes with the CLI debug flags below (e.g. `--eye-sec 6 --countdown 4`); see [CONTRIBUTING.md](CONTRIBUTING.md) for the manual verification checklist.
 
 Useful CLI flags (debug overrides apply to this process only and are not saved):
 
@@ -97,7 +101,7 @@ health-reminder/
 │  ├─ build.rs            # Windows: embeds app.ico into the exe resource
 │  └─ docs/               # screenshots: English by default, zh-CN/ for Chinese
 ├─ tools/icon-gen/        # icon generator: icon.svg → app.ico / app.icns / tray-32.rgba / tray-22.rgba / preview
-├─ docs/ROADMAP.md        # plan for upcoming enhancements
+├─ docs/                  # PROJECT.md / ARCHITECTURE.md / COMPONENT.md / VALIDATION.md / ROADMAP.md
 ├─ .github/workflows/     # GitHub Actions: Windows exe + macOS universal .app, aggregate release on tags
 ├─ LICENSE                # MIT
 └─ README.md (English, default) / README.zh-CN.md (简体中文)
