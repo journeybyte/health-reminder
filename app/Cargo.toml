@@ -7,7 +7,9 @@ license = "MIT"
 
 [dependencies]
 gpui = "0.3"
-gpui_platform = "0.3"
+# gpui_platform 默认不启用 font-kit：macOS 平台后端缺这个 feature 会静默退化为 NoopTextSystem
+# （界面只剩控件和色块、所有文字不渲染）；Windows 后端自带 DirectWrite 文本系统，不受影响
+gpui_platform = { version = "0.3", features = ["font-kit"] }
 tray-icon = "0.29"
 async-channel = "2.5"
 serde = { version = "1", features = ["derive"] }

@@ -39,7 +39,7 @@
 **关于 macOS 签名**：按商业软件的常规做法，正式分发需要 Apple Developer Program（$99/年）的 Developer ID 证书做签名 + 公证。
 本仓库的 CI 已内置这条路径：只要在 GitHub 仓库 Secrets 里配上 `MACOS_CERT_P12`、`MACOS_CERT_PASSWORD`、`MACOS_SIGN_IDENTITY`、
 `MACOS_NOTARY_APPLE_ID`、`MACOS_NOTARY_TEAM_ID`、`MACOS_NOTARY_PASSWORD`，构建时就会自动走「Developer ID 签名 → notarytool 公证 → staple」，用户双击即可打开。
-**没配这些 secrets 时**，CI 使用 **ad-hoc 签名**：不需要任何开发者账号、功能完全一致，只是没有 Apple 公证背书，从浏览器下载后首次打开会被 Gatekeeper 拦一下——右键点 App → 选「打开」→ 再点「打开」即可，或者执行：
+**没配这些 secrets 时**，CI 使用 **ad-hoc 签名**：不需要任何开发者账号、功能完全一致，只是没有 Apple 公证背书，从浏览器下载后首次打开会被 Gatekeeper 拦一下——macOS 15 及以上到「系统设置 → 隐私与安全性」点「仍要打开」（macOS 14 及更早：右键点 App → 选「打开」→ 再点「打开」），或者执行：
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/HealthReminder.app

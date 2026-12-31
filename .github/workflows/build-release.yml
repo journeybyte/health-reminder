@@ -201,7 +201,7 @@ jobs:
             xcrun stapler staple "$APP"
           else
             echo "==> 未配置 Apple Developer ID secrets，使用 ad-hoc 签名"
-            echo "    本机日常可用；其他 Mac 首次打开需右键 → 打开"
+            echo "    本机日常可用；其他 Mac 首次打开需到 系统设置 → 隐私与安全性 → 仍要打开（macOS 15+），macOS 14 及更早可右键 → 打开"
             codesign --force --sign - "$APP"
           fi
 
@@ -300,7 +300,7 @@ jobs:
             if [ "$MACOS_SIGNED" = "true" ]; then
               echo "**macOS code signing**: signed with Developer ID and notarized by Apple — opens with a double-click."
             else
-              echo "**macOS code signing**: ad-hoc signed (not notarized). On first launch, right-click \`HealthReminder.app\` → **Open**, or run:"
+              echo "**macOS code signing**: ad-hoc signed (not notarized). On first launch, allow it in System Settings → Privacy & Security → **Open Anyway** (macOS 15 or later; on macOS 14 or earlier: right-click \`HealthReminder.app\` → **Open**), or run:"
               echo
               echo '```bash'
               echo "xattr -dr com.apple.quarantine /Applications/HealthReminder.app"

@@ -11,7 +11,7 @@
 | 层面 | 选型 | 说明 |
 | --- | --- | --- |
 | 语言 | Rust stable（`app` edition 2024；`tools/icon-gen` edition 2021） | 单一 Rust 二进制应用 + 独立图标生成 crate |
-| 界面 | `gpui` 0.3、`gpui_platform` 0.3 | 原生 GPU 桌面界面、窗口与视图实体、`canvas` / `svg` 元素 |
+| 界面 | `gpui` 0.3、`gpui_platform` 0.3（启用 `font-kit` feature） | 原生 GPU 桌面界面、窗口与视图实体、`canvas` / `svg` 元素；`gpui_platform` 默认不含 `font-kit`，缺它会退化为 `NoopTextSystem`（macOS 界面控件正常但无文字），须在 `app/Cargo.toml` 显式开启 |
 | 托盘 | `tray-icon` 0.29 | Windows 托盘图标与右键菜单、macOS 菜单栏图标 |
 | 线程通信 | `async-channel` 2.5 | 托盘 → UI 线程消息、语言切换命令 |
 | 配置 | `serde` 1、`serde_json` 1 | `config.json` 读写（`#[serde(default)]` + 范围夹取） |

@@ -105,5 +105,6 @@ cargo run --release
 - 数值范围在 `app/src/config.rs::Config::sanitized` 与 `app/src/main_window.rs::NumField::range` 各有一份定义，改范围必须同步（见 `docs/VALIDATION.md`）
 - `AppState` 用 `Rc<RefCell<_>>` 只在 UI 线程共享；调度器、卡片、主页面都通过 `AppState` 方法改计时（卡片打开期间倒计时暂停的语义见 `docs/ARCHITECTURE.md`）
 - 安全边界：无网络请求、不上传用户数据；开机自启只写当前用户项（Windows `HKCU\...\Run` / macOS `~/Library/LaunchAgents`，无需管理员）；macOS 签名与公证凭据只从 GitHub Secrets 读取，不入库
+- `gpui_platform` 必须启用 `font-kit` feature（`app/Cargo.toml`）：缺它时 macOS 后端退化为 `NoopTextSystem`，界面控件正常但所有文字不渲染；Windows 的 DirectWrite 文本系统不受影响
 - 分支与提交：主分支 `main`；提交信息沿用历史风格（英文、Conventional Commits 前缀，如 `feat(i18n):` / `fix(build):` / `docs:` / `chore:`）；PR 会触发 CI 的 `verify`、`windows-x64`、`macos-universal`，合并前必须通过
 - 发布：版本号取自 `app/Cargo.toml`；推送 `v*` tag 触发 CI 创建 GitHub Release，发布前同步 `CHANGELOG.md`
