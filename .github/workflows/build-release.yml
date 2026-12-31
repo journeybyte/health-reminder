@@ -30,7 +30,7 @@ jobs:
         working-directory: app
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain (stable, MSVC, rustfmt + clippy)
         uses: dtolnay/rust-toolchain@stable
@@ -67,7 +67,7 @@ jobs:
         working-directory: app
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain (stable, MSVC)
         uses: dtolnay/rust-toolchain@stable
@@ -83,7 +83,7 @@ jobs:
         run: cargo build --release --locked
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-x64
           path: app/target/release/health-reminder.exe
@@ -115,7 +115,7 @@ jobs:
       MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain (stable, arm64 + x86_64)
         uses: dtolnay/rust-toolchain@stable
@@ -225,7 +225,7 @@ jobs:
           ls -lh "$DMG"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-universal
           path: app/health-reminder-macos-universal.dmg
@@ -244,10 +244,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (for CHANGELOG.md)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
 
@@ -316,7 +316,7 @@ jobs:
           cat release-notes.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Health Reminder ${{ github.ref_name }}
           body_path: release-notes.md
