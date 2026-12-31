@@ -15,7 +15,7 @@
 - **提醒卡片**：屏幕右下角无边框置顶小窗，滑入动画；「完成 / 推迟 N 分钟」；倒计时归零自动关
 - **提醒期间暂停**：卡片开着时所有倒计时冻结（该档显示「提醒中…」，其它档「暂停中」）；完成后该档从现在重新计时，其它档顺延暂停时长
 - **空闲检测**：键鼠空闲超过阈值自动暂停计时，回来后重置全部计时
-- **托盘常驻**：Windows 左键单击托盘图标打开主页面（已开着则还原 / 提到前台），右键弹菜单（打开主页面 / 立即护眼 / 喝水 / 起身（测试）/ 退出）；macOS 单击菜单栏图标弹菜单（菜单里有「打开主页面」）；关掉主页面只是收进托盘 / 菜单栏
+- **托盘常驻**：Windows 与 macOS 交互一致 —— 左键单击托盘 / 菜单栏图标打开主页面（已开着则还原 / 提到前台），右键弹菜单（打开主页面 / 立即护眼 / 喝水 / 起身（测试）/ 退出）；关掉主页面只是收进托盘 / 菜单栏（macOS 只驻留顶部状态栏，不占 Dock 图标）
 - **系统集成**：单实例、开机自启（Windows 写 HKCU Run 注册表项；macOS 写 `~/Library/LaunchAgents` 下的 LaunchAgent，均无需管理员）、配置持久化（Windows `%APPDATA%\health-reminder\config.json`；macOS `~/Library/Application Support/health-reminder/config.json`）
 - **小体积**：Windows release exe 约 13–14 MB，无控制台窗口；macOS 为 Apple Silicon + Intel 通用二进制（一个 `.app` 同时跑两种芯片）；线性图标为内嵌 SVG，应用图标多尺寸（Windows 9 个尺寸 16–256 嵌进 exe；macOS `.icns` 16–1024 打进 .app）
 

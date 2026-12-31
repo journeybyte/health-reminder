@@ -33,7 +33,7 @@ use tray_icon::{
     Icon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuEventHandler, MenuItem, PredefinedMenuItem},
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use card::ReminderCard;
@@ -251,18 +251,19 @@ fn tray_set_language(tray: &tray_icon::TrayIcon, lang: Lang) {
 }
 
 /// 组装托盘图标 + 菜单 + 事件处理（Windows / macOS 共用）。
+/// 两个平台的交互一致：左键单击图标直接打开主页面（不弹菜单），右键弹菜单。
+/// 关掉 `menu_on_left_click` 后，左键单击会落到 `TrayIconEvent::Click`（Left + Up），
+/// 和 Windows 托盘走同一条 `Msg::OpenMain` 路径；macOS 上不会再被菜单拦住。
 fn build_tray(tx: async_channel::Sender<Msg>, lang: Lang) -> tray_icon::TrayIcon {
     let builder = TrayIconBuilder::new()
         .with_menu(Box::new(build_tray_menu(lang)))
         .with_tooltip(lang.t().app_title)
-        .with_icon(make_tray_icon());
-    // Windows：左键单击托盘图标直接打开主页面（默认左键会弹菜单，这里关掉；右键仍然弹菜单）。
-    // macOS：保持系统惯例 —— 单击菜单栏图标弹菜单（菜单里有「打开主页面」）。
-    #[cfg(windows)]
-    let builder = builder.with_menu_on_left_click(false);
+        .with_icon(make_tray_icon())
+        // 左键单击要直接打开主页面而不是弹菜单；右键（macOS 上含 Control+单击）仍然弹菜单
+        .with_menu_on_left_click(false);
     let tray = builder.build().expect("创建托盘图标失败");
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let tx_click = tx.clone(); // 左键单击托盘要用；剩下的 tx 给菜单事件闭包
     let handler: MenuEventHandler = std::sync::Arc::new(move |event: MenuEvent| {
         let msg = match event.id().0.as_str() {
@@ -279,8 +280,8 @@ fn build_tray(tx: async_channel::Sender<Msg>, lang: Lang) -> tray_icon::TrayIcon
     });
     MenuEvent::set_event_handler(Some(handler));
 
-    // Windows：托盘图标左键单击（松开时触发）→ 打开主页面 / 已打开则提到前台
-    #[cfg(windows)]
+    // 左键单击托盘 / 菜单栏图标（松开时触发）→ 打开主页面 / 已打开则提到前台
+    #[cfg(any(windows, target_os = "macos"))]
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {
             button: MouseButton::Left,
@@ -481,9 +482,26 @@ pub(crate) fn fit_main_window_to_display(window: &mut Window, cx: &App) {
     }
 }
 
+/// 主页面当前是否真的还开着：`main_open` 为 true 且窗口句柄仍在 GPUI 的窗口表里才算数。
+/// 不能只看 `main_open`：窗口被系统直接关掉、创建失败、或者实体释放回调晚于托盘点击时，
+/// `main_open` 可能还是 true 而窗口句柄已经失效（macOS 隐藏到菜单栏后再点图标就会撞上），
+/// 这时必须当“没开”处理，重新建窗，否则会一直走“提到前台”分支、表现成点了没反应。
+fn live_main_window(cx: &App, state: &Rc<RefCell<AppState>>) -> Option<AnyWindowHandle> {
+    let s = state.borrow();
+    if !s.main_open {
+        return None;
+    }
+    let handle = s.main_window?;
+    cx.windows()
+        .iter()
+        .any(|w| w.window_id() == handle.window_id())
+        .then_some(handle)
+}
+
 fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
-    if state.borrow().main_open {
-        // 已经开着：从托盘再点一次时别再什么都不做，把窗口还原 / 提到前台
+    if let Some(handle) = live_main_window(cx, &state) {
+        let _ = handle; // 非 macOS 平台只用 state 里的 main_hwnd，这里统一消掉未使用告警
+        // 已经开着：从托盘 / 菜单栏再点一次时别再什么都不做，把窗口还原 / 提到前台
         #[cfg(windows)]
         {
             let hwnd = state.borrow().main_hwnd;
@@ -492,19 +510,28 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
         }
         #[cfg(target_os = "macos")]
         {
-            let handle = state.borrow().main_window;
-            let mut ok = false;
-            if let Some(h) = handle {
-                // 先把整个 app 激活到前台，再让主页面窗口订单到最前（最小化的窗口会被还原）
-                cx.activate(true);
-                ok = h
-                    .update(cx, |_view, window, _cx| window.activate_window())
-                    .is_ok();
-            }
+            // 先把整个 app 激活到前台，再让主页面窗口订到最前（最小化的窗口会被还原）
+            cx.activate(true);
+            let ok = handle
+                .update(cx, |_view, window, _cx| window.activate_window())
+                .is_ok();
             log(format!("main_brought_to_front ok={ok}"));
         }
         return;
     }
+
+    // 状态过期（main_open 还亮着但窗口已经不在了）：先复位，再按“新建窗口”继续，
+    // 避免窗口关掉后从托盘 / 菜单栏点图标一直打不开
+    {
+        let mut s = state.borrow_mut();
+        if s.main_open || s.main_hwnd != 0 || s.main_window.is_some() {
+            s.main_open = false;
+            s.main_hwnd = 0;
+            s.main_window = None;
+            log("main_state_stale_reset");
+        }
+    }
+
     let display = cx
         .primary_display()
         .or_else(|| cx.displays().into_iter().next());
@@ -534,6 +561,10 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
         ..Default::default()
     };
     state.borrow_mut().main_open = true;
+    // macOS：从菜单栏 / Dock 重新打开时 app 往往不在前台，先激活再建窗，
+    // 新窗口才会成为 key window 并盖在其它应用上面（否则窗口建出来可能被压在后面，看着像没打开）
+    #[cfg(target_os = "macos")]
+    cx.activate(true);
     let st = state.clone();
     cx.open_window(options, move |window, cx| {
         // 记下窗口句柄：窗口已经开着时，托盘再点一次用它把主页面提到前台
@@ -700,100 +731,118 @@ fn main() {
     let open_main_on_start = !args.hidden && !args.autostart;
 
     // 托盘应用：最后一个窗口关闭后不能自动退出（默认 QuitMode 会在最后一个窗口关闭时结束进程）
-    application()
+    let app = application()
         // 内嵌 SVG 图标资源（主页面徽标 / 提醒卡片图标）
         .with_assets(assets::Assets)
-        .with_quit_mode(gpui::QuitMode::Explicit)
-        .run(move |cx: &mut App| {
-            log("gpui_app_launching");
-
-            // 托盘图标：Windows 会另起线程跑消息泵；macOS 必须在主线程创建，所以在这里调用
-            #[cfg(windows)]
-            spawn_tray(tx, initial_lang, tray_lang_rx);
-            #[cfg(target_os = "macos")]
-            spawn_tray(tx, initial_lang);
-
-            // 任务 1：消费托盘消息（立即测试 / 打开设置 / 退出）
-            let rx = rx.clone();
-            let st_msgs = state.clone();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Ok(msg) = rx.recv().await {
-                    match msg {
-                        Msg::Trigger(kind) => {
-                            let opened = {
-                                let mut s = st_msgs.borrow_mut();
-                                if s.popup_open() {
-                                    false
-                                } else {
-                                    s.open_popup(kind);
-                                    true
-                                }
-                            };
-                            if opened {
-                                let st = st_msgs.clone();
-                                cx.update(|cx| open_reminder(cx, kind, st));
-                            } else {
-                                log("popup_skipped reason=already_open");
-                            }
-                        }
-                        Msg::OpenMain => {
-                            let st = st_msgs.clone();
-                            cx.update(|cx| open_main(cx, st));
-                        }
-                        Msg::Quit => {
-                            log("quit_requested");
-                            cx.update(|cx| cx.quit());
-                            break;
-                        }
-                    }
-                }
-            })
-            .detach();
-
-            // 任务 2：每秒 tick 的调度器
-            let st_sched = state.clone();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                loop {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    let idle = platform::idle_secs();
-                    let now = Instant::now();
-                    let mut due: Option<Kind> = None;
-
-                    {
-                        let mut s = st_sched.borrow_mut();
-                        let idle_limit = s.config.idle_reset_secs();
-                        if idle >= idle_limit {
-                            // 键鼠空闲超阈值：算“离开”，暂停计时
-                            if !s.idle_paused {
-                                s.idle_paused = true;
-                                log(format!("idle_paused idle_secs={idle}"));
-                            }
-                        } else if s.idle_paused {
-                            // 人回来了：重置全部计时，重新开始算
-                            s.idle_paused = false;
-                            s.reschedule_all();
-                            log(format!("idle_resumed idle_secs={idle} reset_all"));
-                        } else if let Some(k) = s.due_kind(now) {
-                            s.open_popup(k);
-                            due = Some(k);
-                        }
-                    }
-
-                    if let Some(kind) = due {
-                        log(format!("interval_elapsed kind={}", kind.key()));
-                        let st = st_sched.clone();
-                        cx.update(|cx| open_reminder(cx, kind, st));
-                    }
-                }
-            })
-            .detach();
-
-            // 启动即打开主页面（--hidden / --autostart 时跳过）
-            if open_main_on_start {
-                let st = state.clone();
-                open_main(cx, st);
-            }
+        .with_quit_mode(gpui::QuitMode::Explicit);
+    // macOS：按 Info.plist 里 LSUIElement=true 的意图做成“只驻留顶部状态栏”的应用——
+    // GPUI 默认会把激活策略设成 Regular（Dock 里出现图标、Cmd+Tab 能切到、带应用菜单栏），
+    // 这里显式用 Headless（在 macOS 上等价于 Accessory）：不占 Dock 图标、不留应用菜单栏，
+    // 主窗口照常创建，关掉后只剩顶部状态栏的小 logo；
+    // 因此也从托盘打开窗口时都要先 activate(true)（见 open_main），否则窗口拿不到焦点。
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
+    // macOS：再次从 Finder 打开应用（无可见窗口时系统会发 reopen）时重新打开主页面。
+    // Accessory 模式下没有 Dock 图标，这里主要兜底“应用已在运行、用户又双击了一次”的场景；
+    // GPUI 默认不注册 reopen 回调，没有它系统发来的 reopen 事件会被直接忽略。
+    #[cfg(target_os = "macos")]
+    {
+        let st_reopen = state.clone();
+        app.on_reopen(move |cx: &mut App| {
+            log("app_reopen");
+            open_main(cx, st_reopen.clone());
         });
+    }
+    app.run(move |cx: &mut App| {
+        log("gpui_app_launching");
+
+        // 托盘图标：Windows 会另起线程跑消息泵；macOS 必须在主线程创建，所以在这里调用
+        #[cfg(windows)]
+        spawn_tray(tx, initial_lang, tray_lang_rx);
+        #[cfg(target_os = "macos")]
+        spawn_tray(tx, initial_lang);
+
+        // 任务 1：消费托盘消息（立即测试 / 打开设置 / 退出）
+        let rx = rx.clone();
+        let st_msgs = state.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(msg) = rx.recv().await {
+                match msg {
+                    Msg::Trigger(kind) => {
+                        let opened = {
+                            let mut s = st_msgs.borrow_mut();
+                            if s.popup_open() {
+                                false
+                            } else {
+                                s.open_popup(kind);
+                                true
+                            }
+                        };
+                        if opened {
+                            let st = st_msgs.clone();
+                            cx.update(|cx| open_reminder(cx, kind, st));
+                        } else {
+                            log("popup_skipped reason=already_open");
+                        }
+                    }
+                    Msg::OpenMain => {
+                        let st = st_msgs.clone();
+                        cx.update(|cx| open_main(cx, st));
+                    }
+                    Msg::Quit => {
+                        log("quit_requested");
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+
+        // 任务 2：每秒 tick 的调度器
+        let st_sched = state.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let idle = platform::idle_secs();
+                let now = Instant::now();
+                let mut due: Option<Kind> = None;
+
+                {
+                    let mut s = st_sched.borrow_mut();
+                    let idle_limit = s.config.idle_reset_secs();
+                    if idle >= idle_limit {
+                        // 键鼠空闲超阈值：算“离开”，暂停计时
+                        if !s.idle_paused {
+                            s.idle_paused = true;
+                            log(format!("idle_paused idle_secs={idle}"));
+                        }
+                    } else if s.idle_paused {
+                        // 人回来了：重置全部计时，重新开始算
+                        s.idle_paused = false;
+                        s.reschedule_all();
+                        log(format!("idle_resumed idle_secs={idle} reset_all"));
+                    } else if let Some(k) = s.due_kind(now) {
+                        s.open_popup(k);
+                        due = Some(k);
+                    }
+                }
+
+                if let Some(kind) = due {
+                    log(format!("interval_elapsed kind={}", kind.key()));
+                    let st = st_sched.clone();
+                    cx.update(|cx| open_reminder(cx, kind, st));
+                }
+            }
+        })
+        .detach();
+
+        // 启动即打开主页面（--hidden / --autostart 时跳过）
+        if open_main_on_start {
+            let st = state.clone();
+            open_main(cx, st);
+        }
+    });
 
     log("gpui_app_exited");
 }

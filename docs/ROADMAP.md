@@ -1,7 +1,7 @@
 # 后续增强计划（Roadmap）
 
 当前基线：v0.1 —— 三档提醒（护眼 20-20-20 / 喝水 / 久坐起身）、主页面（实时倒计时、重置、自定义数字输入）、
-托盘常驻（Windows 左键开主页面 / 右键菜单；macOS 菜单栏图标弹菜单）、右下角提醒卡片、空闲检测、单实例、开机自启、配置持久化。
+托盘常驻（Windows / macOS 左键开主页面、右键菜单）、右下角提醒卡片、空闲检测、单实例、开机自启、配置持久化。
 平台：Windows 10/11 x64 + macOS（Apple Silicon + Intel 通用版；CI 默认 ad-hoc 签名，配置 Apple Developer secrets 后自动 Developer ID 签名 + 公证）。
 
 > 平台相关能力（窗口定位、空闲检测、全屏 / 锁屏判断等）在 `app/src/platform.rs` 里分 Windows / macOS 两套实现，新增增强项时两边都要考虑；下面方案以 Windows 的 Win32 API 为例描述。

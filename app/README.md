@@ -14,7 +14,7 @@ macOS 版与 Windows 版共用同一套 UI / 调度逻辑，平台差异集中�
     回车或**点窗口里任何别处**都会确认并退出编辑，Esc 取消；超范围自动夹取；
     允许范围：护眼 1–120 分钟、护眼倒计时 1–60 秒、喝水/久坐 1–240 分钟、推迟/离开 1–30；
   - 顶部「重置全部」；底部通用区：护眼倒计时、推迟后再提醒、键鼠空闲多久算离开、开机自启、语言（自动 / 中文 / English）；「隐藏到托盘」；
-  - 关掉主页面只是收回托盘（应用继续运行），托盘菜单「打开主页面」可再打开；空闲暂停时状态行与倒计时会显示「暂停中」；
+  - 关掉主页面只是收回托盘（应用继续运行），托盘 / 菜单栏图标左键单击或右键菜单「打开主页面」可再打开（macOS 从 Finder 再次打开也会恢复主页面）；空闲暂停时状态行与倒计时会显示「暂停中」；
   - 屏幕工作区放不下默认 878 高度（低分辨率 / 高 DPI 缩放）时窗口自动压到工作区高度（扣掉标题栏 / 边框与留白），内容区可纵向滚动；运行中改分辨率 / 缩放后每秒检查自动适配。
 - **中英双语界面**：默认跟随系统语言（Windows 看 `GetUserDefaultUILanguage`，macOS 看 `CFLocaleCopyPreferredLanguages` 第一项，
   中文系统显示中文、其它显示英文）；主页面底部可切「自动 / 中文 / English」，主页面、窗口标题、提醒卡片、托盘菜单立即生效并写入配置（切换语言不会重置倒计时）。
@@ -25,8 +25,8 @@ macOS 版与 Windows 版共用同一套 UI / 调度逻辑，平台差异集中�
 - **提醒卡片**（主屏工作区右下角、396×150 无边框置顶、透明背景、不抢焦点）
   - 320ms 滑入 + 淡入；「完成 / 喝完了 / 活动完了」关窗；「推迟 N 分钟」关窗并把该提醒改到 N 分钟后（N 可配）。
 - **空闲检测**：`GetLastInputInfo` 读键鼠空闲时长；超过「离开重置」阈值就暂停计时并记日志，回来（空闲归零）后重置全部计时。
-- **托盘图标**：**左键单击** = 打开主页面（已开着就还原 / 提到前台，最小化也能拉回来）；**右键**弹菜单：打开主页面；立即护眼 / 喝水 / 起身（测试）；退出。
-- **持久化与系统集成**：配置存 `%APPDATA%\health-reminder\config.json`（Windows）/ `~/Library/Application Support/health-reminder/config.json`（macOS）；开机自启 Windows 写 `HKCU\...\Run`，macOS 写 `~/Library/LaunchAgents/com.journeybyte.health-reminder.plist`（均无需管理员）；单实例（`instance.lock`，Windows 独占打开 / macOS 文件锁）；Windows release 版是 windows 子系统，不带黑框控制台；macOS 托盘在主线程创建（`tray-icon` 的要求），单击菜单栏图标弹菜单。
+- **托盘图标**（Windows 托盘 / macOS 菜单栏交互一致）：**左键单击** = 打开主页面（已开着就还原 / 提到前台，最小化也能拉回来）；**右键**弹菜单：打开主页面；立即护眼 / 喝水 / 起身（测试）；退出。
+- **持久化与系统集成**：配置存 `%APPDATA%\health-reminder\config.json`（Windows）/ `~/Library/Application Support/health-reminder/config.json`（macOS）；开机自启 Windows 写 `HKCU\...\Run`，macOS 写 `~/Library/LaunchAgents/com.journeybyte.health-reminder.plist`（均无需管理员）；单实例（`instance.lock`，Windows 独占打开 / macOS 文件锁）；Windows release 版是 windows 子系统，不带黑框控制台；macOS 托盘在主线程创建（`tray-icon` 的要求），左键单击菜单栏图标直接打开主页面、右键弹菜单；应用按 Accessory 模式只驻留顶部状态栏（不占 Dock 图标、无应用菜单栏，退出走右键菜单），再次从 Finder 打开（当时没有可见窗口）也会恢复主页面。
 
 | 主页面 | 喝水卡片 |
 | --- | --- |
@@ -118,7 +118,7 @@ app/
 
 ## 日志节点（默认 `%TEMP%\health-reminder.log`，行首是距进程启动的秒数）
 
-`process_start`（含生效配置与 `lang=配置(生效)`）/ `tray_ready` / `tray_left_click` / `gpui_app_launching` / `main_opened size=` / `main_refit size=` / `main_closed` / `main_brought_to_front ok=` /
+`process_start`（含生效配置与 `lang=配置(生效)`）/ `tray_ready` / `tray_left_click` / `gpui_app_launching` / `app_reopen` / `main_opened size=` / `main_refit size=` / `main_closed` / `main_state_stale_reset` / `main_brought_to_front ok=` /
 `interval_elapsed kind=` / `popup_opened kind=` / `popup_closed kind= reason=done|snooze|countdown_finished` /
 `manual_trigger kind=` / `timers_reset kind=eye|water|stand|all` / `idle_paused idle_secs=` / `idle_resumed idle_secs= reset_all` /
 `settings_saved change=` / `language_set language= effective=` / `tray_language lang=` / `autostart_set enabled= ok=` / `another_instance_running exit` / `quit_requested`
@@ -154,4 +154,5 @@ Windows 11 会给这种窗口顶边画一条 1px 高亮线（露在圆角卡片�
 - 任何设置改动都会重置三类计时（简单直接，后续可只重排被改的那一类）；切换语言不会重置计时；
 - 界面文案只支持中文 / English 两种（系统语言是其它语种时显示英文）；
 - 没有全屏 / 勿扰时段 / 锁屏判断；固定主屏右下角弹出；
+- macOS 菜单栏左键单击展开主页面、Dock reopen 回调只做过交叉类型检查（Windows 上 `cargo check --target aarch64-apple-darwin`），未在 macOS 真机验证；
 - 托盘图标只用了单尺寸（32px / macOS 22px，多尺寸 ico 只嵌在 exe 资源里）；无每日统计、无安装包 / 自动更新。

@@ -6,11 +6,11 @@
 
 | 部分 | 所在线程 | 说明 |
 | --- | --- | --- |
-| GPUI 应用（窗口、视图、调度器、托盘消息消费） | UI 主线程 | `application().with_assets(assets::Assets).with_quit_mode(QuitMode::Explicit).run(...)`；`QuitMode::Explicit` 保证关掉最后一个窗口进程也不退出 |
+| GPUI 应用（窗口、视图、调度器、托盘消息消费） | UI 主线程 | `application().with_assets(assets::Assets).with_quit_mode(QuitMode::Explicit).run(...)`；`QuitMode::Explicit` 保证关掉最后一个窗口进程也不退出；macOS 另设 `with_windowing(WindowingRequest::Headless)`（等价 `ActivationPolicy::Accessory`：无 Dock 图标、无应用菜单栏，只驻留顶部状态栏）并注册 `on_reopen` 回调（见第 3 节） |
 | 托盘图标 + 菜单事件（Windows） | 独立 `tray` 线程 | `tray-icon` 在 Windows 要求线程消息循环：`PeekMessageW` 非阻塞轮询（25ms）+ `TranslateMessage` / `DispatchMessageW` |
-| 托盘图标（macOS） | UI 主线程 | `tray-icon` 要求主线程创建，句柄存 `thread_local! MAC_TRAY`；单击菜单栏图标弹菜单 |
+| 托盘图标（macOS） | UI 主线程 | `tray-icon` 要求主线程创建，句柄存 `thread_local! MAC_TRAY`；左键单击菜单栏图标 = 打开主页面，右键（含 Control+单击）弹菜单 |
 
-- 托盘 → UI：`async_channel::unbounded::<Msg>()`，`Msg::{ Trigger(Kind), OpenMain, Quit }`；Windows 左键单击额外发 `Msg::OpenMain`（`TrayIconEvent::Click` Left + Up），右键走菜单
+- 托盘 → UI：`async_channel::unbounded::<Msg>()`，`Msg::{ Trigger(Kind), OpenMain, Quit }`；Windows / macOS 左键单击托盘 / 菜单栏图标都发 `Msg::OpenMain`（`TrayIconEvent::Click` Left + Up，构建时统一 `with_menu_on_left_click(false)` 关掉左键弹菜单），右键走菜单
 - 语言切换：Windows 用第二条 `async_channel::<Lang>`（`AppState::tray_lang_tx`）通知托盘线程重建菜单并更新 tooltip；macOS 直接操作 `MAC_TRAY`
 - 定时：调度器是 GPUI 任务（`cx.spawn` + `background_executor().timer(1s)`）；主页面与护眼卡片各有 1 秒重绘 / 倒计时任务，实体释放后任务自然退出
 
@@ -42,7 +42,8 @@
 ## 3. 窗口与提醒卡片
 
 - 主窗口（`MainView`，`app/src/main_window.rs`）：默认 480×878、居中、不可缩放、可最小化；打开时按显示器可用工作区（`display.visible_bounds()`，已扣任务栏 / Dock）压缩尺寸——高度不够时压到工作区高度（`fit_main_window_size`：扣掉 `WINDOW_FRAME_ALLOWANCE = 40` 的标题栏/边框预留与 `SCREEN_EDGE_GAP = 8` 留白），内容区用 `overflow_y_scroll` 纵向滚动；主页面每秒刷新时调用 `fit_main_window_to_display` 重新适配，运行中改分辨率 / 缩放后也能自动收回；关闭即隐藏到托盘（窗口 `on_release` 复位 `main_open` / `main_hwnd` / `main_window` 并记 `main_closed`）
-- `open_main`：`main_open == true` 时不新建窗口，而是还原 / 置前：Windows `platform::bring_to_front(hwnd)`（`SetForegroundWindow`，失败用 `SwitchToThisWindow` 兜底）；macOS `cx.activate(true)` + `window.activate_window()`
+- `open_main`：先用 `live_main_window` 校验（`main_open == true` 且 `main_window` 句柄仍在 `cx.windows()` 里）——`main_open` 可能因窗口被系统直接关掉 / 创建失败 / 实体释放回调晚到而来不及复位，校验不过就复位过期状态（记 `main_state_stale_reset`）后按新建窗口继续；有效则还原 / 置前：Windows `platform::bring_to_front(hwnd)`（`SetForegroundWindow`，失败用 `SwitchToThisWindow` 兜底）；macOS `cx.activate(true)` + `window.activate_window()`
+- `open_main` 新建窗口时 macOS 先 `cx.activate(true)` 再 `cx.open_window`（Accessory 模式下 app 不在前台时新窗口不会成为 key window）；macOS 的 `on_reopen`（再次从 Finder 打开且无可见窗口）也走 `open_main`（记 `app_reopen`）
 - 提醒卡片（`ReminderCard`，`app/src/card.rs`）：396×150、`WindowKind::PopUp`、透明背景、`focus: false`、不可移动 / 缩放 / 最小化；固定弹在主屏可用工作区右下角（`display.visible_bounds()` 贴边 + `SCREEN_MARGIN = 24`，工作区已扣掉任务栏 / Dock，不依赖固定的任务栏高度）；320ms 滑入淡入动画
 - Windows 下卡片创建时调用 `platform::strip_popup_frame` 去掉 `WS_CAPTION | WS_THICKFRAME` 并收缩回原客户区，消除 Windows 11 在无边框圆角卡片上方画出的 1px 高亮线
 - 只有护眼卡片带倒计时环（`Kind::is_countdown()`）：每秒减 1，归零按「完成」处理并自动 `remove_window`（日志 `reason=countdown_finished`）
