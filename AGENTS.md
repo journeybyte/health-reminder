@@ -90,7 +90,7 @@ cargo run --release
 
 ## 测试方式
 
-- 单元测试：`cd app && cargo test --locked`，测试写在对应模块的 `#[cfg(test)] mod tests`（配置范围与默认值、CLI 参数解析、i18n 文案、`NumField::range` 与 `Config::sanitized` 的范围一致性、`AppState` 计时状态机与到期判定）；无 GUI 自动化测试
+- 单元测试：`cd app && cargo test --locked`，测试写在对应模块的 `#[cfg(test)] mod tests`（配置范围与默认值、CLI 参数解析、i18n 文案、`NumField::range` 与 `Config::sanitized` 的范围一致性、`AppState` 计时状态机与到期判定、主窗口尺寸适配）；无 GUI 自动化测试
 - 本地门禁：`.githooks/pre-push` 在 `git push` 前依次跑 fmt → clippy（`-D warnings`）→ `cargo test` → `cargo build --release --locked`，任一步失败即阻止推送；用 `git config core.hooksPath .githooks` 启用（非 Windows 检出需 `chmod +x .githooks/pre-push`），紧急可 `git push --no-verify` 跳过，也可 `git hook run pre-push` 手动触发
 - CI：`verify` job（windows-latest，所有事件都跑）先跑 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`；`windows-x64` / `macos-universal` 在 `needs: verify` 之后执行，且只在 `pull_request`、`v*` tag、`workflow_dispatch` 上跑（`push main` 只跑 verify，避免推 main + tag 时同一 commit 重复构建、争抢 macOS runner）；workflow 级 `concurrency` 按 ref 分组，同一 ref 的新 run 会取消旧 run；本地与 CI 校验命令变更时两边同步
 - 平台差异限制：Windows 本机无法编译 macOS 目标（`gpui_platform_apple` 需要 macOS 工具链编译着色器），macOS 可编译性只能由 CI 的 `macos-universal` job 验证

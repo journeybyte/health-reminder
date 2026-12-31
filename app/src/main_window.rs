@@ -18,7 +18,7 @@ use crate::config::Config;
 use crate::i18n::{Language, Texts};
 use crate::platform;
 use crate::reminder::Kind;
-use crate::{AppState, log, open_reminder, set_tray_language};
+use crate::{AppState, fit_main_window_to_display, log, open_reminder, set_tray_language};
 
 /// 主页面里 6 个可自定义的数字框
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,7 +99,7 @@ pub struct MainView {
 }
 
 impl MainView {
-    pub fn new(cx: &mut Context<Self>, state: Rc<RefCell<AppState>>) -> Self {
+    pub fn new(window: &Window, cx: &mut Context<Self>, state: Rc<RefCell<AppState>>) -> Self {
         let config = state.borrow().config.clone();
         let st = state.clone();
         let _release_sub = cx.on_release(move |_this, _cx| {
@@ -111,11 +111,18 @@ impl MainView {
         });
         let focus_handles: Vec<FocusHandle> = (0..NUM_FIELDS).map(|_| cx.focus_handle()).collect();
 
-        // 每秒刷新一次让倒计时 / 进度条动起来；窗口关闭后实体被释放，update 返回 Err 就退出循环
-        cx.spawn(async move |this, cx| {
+        // 每秒刷新一次让倒计时 / 进度条动起来，顺便检查窗口是否还放得下（运行中改分辨率 / 缩放后自动收高度）；
+        // 窗口关闭后实体被释放，update_in 返回 Err 就退出循环
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_this, cx| cx.notify()).is_err() {
+                if this
+                    .update_in(cx, |_this, window, cx| {
+                        fit_main_window_to_display(window, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -882,13 +889,28 @@ impl Render for MainView {
                 |_this, window, _cx| window.remove_window(),
             ));
 
+        // 窗口被屏幕工作区压矮时，内容区占满剩余高度并纵向滚动；屏幕够高时布局与原来一致
+        let content = div()
+            .id("main-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(20.0))
+            .gap(px(10.0))
+            .child(header)
+            .child(eye)
+            .child(water)
+            .child(stand)
+            .child(common)
+            .child(footer);
+
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(0xF8FAFC))
-            .p(px(20.0))
-            .gap(px(10.0))
             // 点窗口里任何地方（包括空白处 / 按钮）：正在编辑的数字框先按“确认”退出编辑
             .on_mouse_down(
                 MouseButton::Left,
@@ -898,12 +920,7 @@ impl Render for MainView {
                     }
                 }),
             )
-            .child(header)
-            .child(eye)
-            .child(water)
-            .child(stand)
-            .child(common)
-            .child(footer)
+            .child(content)
     }
 }
 

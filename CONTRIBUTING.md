@@ -35,7 +35,7 @@ cargo run --release -- --eye-sec 6 --countdown 4 --idle-sec 3600 --log .\health-
 
 ## 检查与测试要求
 
-- 单元测试：`cd app && cargo test --locked`，测试位于各模块的 `#[cfg(test)] mod tests`（配置与 CLI 解析、i18n 文案、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定）；无 GUI 自动化测试
+- 单元测试：`cd app && cargo test --locked`，测试位于各模块的 `#[cfg(test)] mod tests`（配置与 CLI 解析、i18n 文案、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定、主窗口尺寸适配）；无 GUI 自动化测试
 - 静态检查：`cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`（警告视为失败）
 - 本地门禁：`.githooks/pre-push` 在 push 前依次执行上述检查与 `cargo build --release --locked`，任一步失败即阻止 push（启用方式见「本地构建与运行」）
 - CI 触发：PR、push `main`、`v*` tag 与手动 `workflow_dispatch` 都先执行 `verify` job（fmt / clippy / test）；`windows-x64` 与 `macos-universal` 构建只在 `pull_request`、`v*` tag、`workflow_dispatch` 上执行（`push main` 只跑 verify，避免同一 commit 在推 main + tag 时重复构建、争抢 macOS runner）；合并前 `Build & Release` 必须通过（`release` job 仅在 tag 上运行）

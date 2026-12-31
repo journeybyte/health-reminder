@@ -24,8 +24,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, Bounds, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, point, prelude::*, px, size,
+    AnyWindowHandle, App, AsyncApp, Bounds, Pixels, Size, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, prelude::*, px,
+    size,
 };
 use gpui_platform::application;
 use tray_icon::{
@@ -386,7 +387,6 @@ fn macos_tray_set_language(lang: Lang) {
 const CARD_W: f32 = 396.0;
 const CARD_H: f32 = 150.0;
 const SCREEN_MARGIN: f32 = 24.0;
-const TASKBAR_ALLOWANCE: f32 = 56.0;
 
 pub(crate) fn open_reminder(cx: &mut App, kind: Kind, state: Rc<RefCell<AppState>>) {
     let Some(display) = cx
@@ -405,12 +405,13 @@ pub(crate) fn open_reminder(cx: &mut App, kind: Kind, state: Rc<RefCell<AppState
 
     let win_size = size(px(CARD_W), px(CARD_H));
     let margin = px(SCREEN_MARGIN);
-    let screen = display.bounds();
-    let origin = screen.bottom_right()
-        - point(
-            win_size.width + margin,
-            win_size.height + margin + px(TASKBAR_ALLOWANCE),
-        );
+    // 用 visible_bounds（工作区，已扣掉任务栏 / Dock）而不是整屏 bounds，不再猜任务栏高度；
+    // 屏幕极小时至少保证卡片左上角不跑出工作区
+    let visible = display.visible_bounds();
+    let origin = point(
+        (visible.right() - win_size.width - margin).max(visible.left()),
+        (visible.bottom() - win_size.height - margin).max(visible.top()),
+    );
     let bounds = Bounds {
         origin,
         size: win_size,
@@ -444,6 +445,41 @@ pub(crate) fn open_reminder(cx: &mut App, kind: Kind, state: Rc<RefCell<AppState
 
 const MAIN_W: f32 = 480.0;
 const MAIN_H: f32 = 878.0;
+/// 窗口标题栏 + 边框在客户区之外占用的高度预留（逻辑像素）：
+/// 按工作区裁剪客户区高度时要扣掉它，否则外框会超出屏幕（标题栏贴顶、底部被任务栏遮住）
+const WINDOW_FRAME_ALLOWANCE: f32 = 40.0;
+/// 窗口外框与显示器可用工作区边缘的最小留白
+const SCREEN_EDGE_GAP: f32 = 8.0;
+
+/// 把主窗口客户区尺寸限制在显示器可用工作区内（扣掉外框预留与两侧留白）。
+/// 屏幕够大时保持 MAIN_W×MAIN_H 不变；高度不够（低分辨率 / 高 DPI 缩放）时压矮窗口，
+/// 由主页面内容区的纵向滚动兜底，避免底部设置被任务栏或屏幕边缘遮挡。
+fn fit_main_window_size(preferred: Size<Pixels>, visible: Size<Pixels>) -> Size<Pixels> {
+    let max_w = (visible.width - px(SCREEN_EDGE_GAP * 2.0)).max(px(1.0));
+    let max_h = (visible.height - px(WINDOW_FRAME_ALLOWANCE + SCREEN_EDGE_GAP * 2.0)).max(px(1.0));
+    size(preferred.width.min(max_w), preferred.height.min(max_h))
+}
+
+/// 主页面存活期间按窗口所在显示器的工作区重新适配尺寸（主页面每秒定时刷新时调用）。
+/// 运行中改分辨率 / 系统缩放、或把窗口拖到另一块屏后也能自动收回，底部不被遮挡。
+pub(crate) fn fit_main_window_to_display(window: &mut Window, cx: &App) {
+    let Some(display) = window.display(cx) else {
+        return;
+    };
+    let target = fit_main_window_size(size(px(MAIN_W), px(MAIN_H)), display.visible_bounds().size);
+    let current = window.viewport_size();
+    // 高 DPI 下物理像素取整会让逻辑尺寸有 1px 内的误差，差值超过 1px 才真正调整，避免每秒抖动
+    if (current.width - target.width).abs() > px(1.0)
+        || (current.height - target.height).abs() > px(1.0)
+    {
+        window.resize(target);
+        log(format!(
+            "main_refit size={:.0}x{:.0}",
+            target.width.as_f32(),
+            target.height.as_f32()
+        ));
+    }
+}
 
 fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
     if state.borrow().main_open {
@@ -469,11 +505,22 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
         }
         return;
     }
-    let bounds = Bounds::centered(None, size(px(MAIN_W), px(MAIN_H)), cx);
+    let display = cx
+        .primary_display()
+        .or_else(|| cx.displays().into_iter().next());
+    let preferred = size(px(MAIN_W), px(MAIN_H));
+    // 工作区不够高时压到工作区内，内容区可纵向滚动（见 MainView 的滚动容器）
+    let win_size = display
+        .as_ref()
+        .map(|d| fit_main_window_size(preferred, d.visible_bounds().size))
+        .unwrap_or(preferred);
+    let display_id = display.as_ref().map(|d| d.id());
+    let bounds = Bounds::centered(display_id, win_size, cx);
     // 窗口标题栏文案按当前界面语言取
     let title = state.borrow().config.lang().t().app_title;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
             ..Default::default()
@@ -495,10 +542,14 @@ fn open_main(cx: &mut App, state: Rc<RefCell<AppState>>) {
             s.main_hwnd = platform::window_hwnd(window); // Windows：HWND
             s.main_window = Some(window.window_handle()); // macOS：GPUI 窗口句柄
         }
-        cx.new(|cx| MainView::new(cx, st))
+        cx.new(|cx| MainView::new(window, cx, st))
     })
     .detach_and_log_err(cx);
-    log("main_opened");
+    log(format!(
+        "main_opened size={:.0}x{:.0}",
+        win_size.width.as_f32(),
+        win_size.height.as_f32()
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -954,5 +1005,40 @@ mod tests {
             None,
             "卡片开着期间倒计时暂停，不应再判定到期"
         );
+    }
+
+    // ---- 主窗口尺寸自适应 ----
+
+    #[test]
+    fn fit_main_window_size_keeps_preferred_when_screen_is_tall_enough() {
+        // 1920×1080 @100%：工作区约 1920×1040，480×878 原样放下
+        let s = fit_main_window_size(size(px(480.0), px(878.0)), size(px(1920.0), px(1040.0)));
+        assert_eq!(s.width, px(480.0));
+        assert_eq!(s.height, px(878.0));
+    }
+
+    #[test]
+    fn fit_main_window_size_shrinks_height_on_low_logical_height() {
+        // 1920×1080 @150%：逻辑工作区约 1280×672 → 高度压到 672 - 40(外框) - 16(留白) = 616
+        let s = fit_main_window_size(size(px(480.0), px(878.0)), size(px(1280.0), px(672.0)));
+        assert_eq!(s.width, px(480.0));
+        assert_eq!(s.height, px(616.0));
+    }
+
+    #[test]
+    fn fit_main_window_size_shrinks_width_when_screen_is_narrow() {
+        // 极窄工作区：宽度和高度都按可用空间收窄
+        let s = fit_main_window_size(size(px(480.0), px(878.0)), size(px(400.0), px(600.0)));
+        assert_eq!(s.width, px(384.0));
+        assert_eq!(s.height, px(544.0));
+    }
+
+    #[test]
+    fn fit_main_window_size_reclaims_height_when_screen_grows() {
+        // 屏幕变回足够大时恢复完整偏好高度（运行中改回高分辨率或换大屏）
+        let small = fit_main_window_size(size(px(480.0), px(878.0)), size(px(1280.0), px(672.0)));
+        let large = fit_main_window_size(size(px(480.0), px(878.0)), size(px(1920.0), px(1040.0)));
+        assert_eq!(small.height, px(616.0));
+        assert_eq!(large.height, px(878.0));
     }
 }

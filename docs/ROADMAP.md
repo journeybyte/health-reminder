@@ -30,12 +30,13 @@
 1. `platform.rs` 新增：
    - `cursor_pos() -> Option<(i32, i32)>`：`GetCursorPos`；
    - `monitor_work_area_at(x, y) -> Option<MonitorInfo>`：`MonitorFromPoint(MONITOR_DEFAULTTONEAREST)` +
-     `GetMonitorInfoW` 取 `rcWork`（已扣掉任务栏，比现在写死的 `TASKBAR_ALLOWANCE = 56` 准）；
+     `GetMonitorInfoW` 取 `rcWork`（与 GPUI 的 `display.visible_bounds()` 同源）；
    - 取该显示器的 DPI：`GetDpiForMonitor`（或 `SHCore`），物理 px → 逻辑 px 换算用。
 2. `open_reminder()` 里：
    - 拿到鼠标物理坐标 → 找 `cx.displays()` 中 bounds 覆盖该点（换算成 GPUI 逻辑坐标）的 display 作为 `display_id`；
-   - 卡片 `origin` 改成 `rcWork.bottom_right() - (卡片宽 + margin, 卡片高 + margin)`（逻辑坐标），不再用固定的
-     `TASKBAR_ALLOWANCE` 假定任务栏在底部（任务栏在左/上/自动隐藏也能贴边）。
+   - 卡片 `origin` 改成 `rcWork.bottom_right() - (卡片宽 + margin, 卡片高 + margin)`（逻辑坐标）；
+     卡片已改用 `display.visible_bounds()` 贴工作区右下角（任务栏在左 / 上 / 自动隐藏也能贴边），
+     这里主要是多屏时选对鼠标所在的显示器；
 3. 注意：不同显示器 DPI 不同（如 150% + 100%），GPUI 的 `display.bounds()` 是逻辑坐标；用 `display.scale_factor()`
    （或对应 Win32 DPI）换算后再比较。窗口大小 `396×150` 是逻辑值，到各屏会自动按该屏 DPI 缩放。
 

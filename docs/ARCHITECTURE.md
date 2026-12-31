@@ -41,9 +41,9 @@
 
 ## 3. 窗口与提醒卡片
 
-- 主窗口（`MainView`，`app/src/main_window.rs`）：480×878、居中、不可缩放、可最小化；关闭即隐藏到托盘（窗口 `on_release` 复位 `main_open` / `main_hwnd` / `main_window` 并记 `main_closed`）
+- 主窗口（`MainView`，`app/src/main_window.rs`）：默认 480×878、居中、不可缩放、可最小化；打开时按显示器可用工作区（`display.visible_bounds()`，已扣任务栏 / Dock）压缩尺寸——高度不够时压到工作区高度（`fit_main_window_size`：扣掉 `WINDOW_FRAME_ALLOWANCE = 40` 的标题栏/边框预留与 `SCREEN_EDGE_GAP = 8` 留白），内容区用 `overflow_y_scroll` 纵向滚动；主页面每秒刷新时调用 `fit_main_window_to_display` 重新适配，运行中改分辨率 / 缩放后也能自动收回；关闭即隐藏到托盘（窗口 `on_release` 复位 `main_open` / `main_hwnd` / `main_window` 并记 `main_closed`）
 - `open_main`：`main_open == true` 时不新建窗口，而是还原 / 置前：Windows `platform::bring_to_front(hwnd)`（`SetForegroundWindow`，失败用 `SwitchToThisWindow` 兜底）；macOS `cx.activate(true)` + `window.activate_window()`
-- 提醒卡片（`ReminderCard`，`app/src/card.rs`）：396×150、`WindowKind::PopUp`、透明背景、`focus: false`、不可移动 / 缩放 / 最小化；固定弹在主屏右下角（`SCREEN_MARGIN = 24`，并加 `TASKBAR_ALLOWANCE = 56` 给任务栏留空）；320ms 滑入淡入动画
+- 提醒卡片（`ReminderCard`，`app/src/card.rs`）：396×150、`WindowKind::PopUp`、透明背景、`focus: false`、不可移动 / 缩放 / 最小化；固定弹在主屏可用工作区右下角（`display.visible_bounds()` 贴边 + `SCREEN_MARGIN = 24`，工作区已扣掉任务栏 / Dock，不依赖固定的任务栏高度）；320ms 滑入淡入动画
 - Windows 下卡片创建时调用 `platform::strip_popup_frame` 去掉 `WS_CAPTION | WS_THICKFRAME` 并收缩回原客户区，消除 Windows 11 在无边框圆角卡片上方画出的 1px 高亮线
 - 只有护眼卡片带倒计时环（`Kind::is_countdown()`）：每秒减 1，归零按「完成」处理并自动 `remove_window`（日志 `reason=countdown_finished`）
 
