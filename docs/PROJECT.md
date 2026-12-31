@@ -4,7 +4,7 @@
 
 - **health-reminder**：轻量健康提醒桌面应用（Windows 10 / 11 x64、macOS 10.15+ 通用二进制），Rust + GPUI 原生实现，无 WebView，托盘 / 菜单栏常驻
 - 三档提醒：护眼 20-20-20（带倒计时环）、喝水、久坐起身；支持主页面设置、提醒卡片、空闲暂停、单实例、开机自启、中英双语
-- 仓库 `https://github.com/journeybyte/health-reminder`，许可证 MIT（© 2026 journeybyte），当前版本 `0.1.1`（`app/Cargo.toml`）
+- 仓库 `https://github.com/journeybyte/health-reminder`，许可证 MIT（© 2026 journeybyte），当前版本 `0.1.2`（`app/Cargo.toml`）
 
 ## 技术栈
 
@@ -24,7 +24,7 @@
 
 ```
 health-reminder/
-├─ app/                      # 桌面应用 crate（Cargo.toml：health-reminder 0.1.1）
+├─ app/                      # 桌面应用 crate（Cargo.toml：health-reminder 0.1.2）
 │  ├─ src/                   # 单一二进制，模块见 docs/COMPONENT.md
 │  ├─ assets/icons/          # 界面线性 SVG（eye / droplet / stand），编译期由 assets.rs 内嵌
 │  ├─ assets/brand/          # 图标源 icon.svg 及生成物 app.ico / app.icns / tray-32.rgba / tray-22.rgba
@@ -61,7 +61,7 @@ health-reminder/
 ## 构建与发布
 
 - CI 触发：`push` 到 `main`、`v*` tag、`pull_request`、`workflow_dispatch`（`.github/workflows/build-release.yml`）
-- `verify`（windows-latest，所有触发事件都跑）：`cargo fmt --all -- --check` → `cargo clippy --locked --all-targets -- -D warnings` → `cargo test --locked`（`app` 模块内 `#[cfg(test)]` 单元测试：配置范围与默认值、CLI 解析、i18n、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定）；`windows-x64`、`macos-universal` 都 `needs: verify`，且只在 `pull_request`、`v*` tag、`workflow_dispatch` 上执行（`push main` 只跑 verify，避免同一 commit 同推 main + tag 时重复构建、争抢 macOS runner）；workflow 级 `concurrency` 按 ref 分组，同一 ref 的新 run 取消旧 run；本地同款门禁见 `.githooks/pre-push`
+- `verify`（windows-latest，所有触发事件都跑）：`cargo fmt --all -- --check` → `cargo clippy --locked --all-targets -- -D warnings` → `cargo test --locked`（`app` 模块内 `#[cfg(test)]` 单元测试：配置范围与默认值、CLI 解析、i18n、`NumField` 与 `Config::sanitized` 范围一致性、`AppState` 计时状态机与到期判定、主窗口尺寸适配）；`windows-x64`、`macos-universal` 都 `needs: verify`，且只在 `pull_request`、`v*` tag、`workflow_dispatch` 上执行（`push main` 只跑 verify，避免同一 commit 同推 main + tag 时重复构建、争抢 macOS runner）；workflow 级 `concurrency` 按 ref 分组，同一 ref 的新 run 取消旧 run；本地同款门禁见 `.githooks/pre-push`
 - `windows-x64`（windows-latest）：`cargo build --release --locked` → 产出 `health-reminder.exe`（图标、产品名、版权等版本资源由 `app/build.rs` 经 `winresource` 嵌入）
 - `macos-universal`（macos-latest）：分别构建 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`lipo` 合并为通用二进制并组装 `HealthReminder.app`（`LSUIElement=true` 只驻留菜单栏，`LSMinimumSystemVersion` 10.15）；配置 Apple Developer secrets 时走 Developer ID 签名 + notarytool 公证 + staple（.app 与 .dmg 都做），未配置则 ad-hoc 签名；最后用 `hdiutil` 打成 DMG 安装镜像（内含 Applications 快捷方式）
 - `release`（ubuntu-latest，仅 `v*` tag）：把两个平台的产物重命名为带版本号的文件名（`health-reminder-<tag>-windows-x64.exe`、`health-reminder-<tag>-macos-universal.dmg`），生成 `SHA256SUMS.txt`；Release 说明 = `CHANGELOG.md` 当前版本段落 + 下载表 + 平台注意事项，由 `softprops/action-gh-release@v3` 发布

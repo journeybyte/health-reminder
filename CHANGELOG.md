@@ -6,6 +6,17 @@
 
 暂无。
 
+## [0.1.2] - 2026-12-31
+
+### Changed
+
+- CI：GitHub Actions 依赖升级到 Node 24 主版本（`actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`softprops/action-gh-release@v3`），消除 Node.js 20 弃用告警
+
+### Fixed
+
+- 低分辨率 / 高 DPI 缩放下主页面高度超出屏幕被遮挡：打开时按显示器可用工作区（`visible_bounds`，已扣任务栏 / Dock）压缩窗口尺寸，并预留标题栏 / 边框与边缘留白；内容区支持纵向滚动，运行中改分辨率 / 缩放后每秒检查自动适配
+- 提醒卡片定位改用显示器可用工作区（`visible_bounds`），去掉写死的任务栏高度预留（`TASKBAR_ALLOWANCE = 56`）
+
 ## [0.1.1] - 2026-12-31
 
 ### Added
